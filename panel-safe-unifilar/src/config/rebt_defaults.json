@@ -1,36 +1,60 @@
 {
   "C1": {
-    "name": "Alumbrado (Lighting)",
+    "name": "Alumbrado",
+    "name_es": "Alumbrado",
+    "name_en": "Lighting",
+    "name_fr": "Éclairage",
+    "power": "2300",
     "mcb": "10A",
     "cable": "1.5mm²",
     "tube": "18mm"
   },
   "C2": {
-    "name": "Tomas de Uso General (General Plugs)",
+    "name": "Tomas de uso general",
+    "name_es": "Tomas de uso general",
+    "name_en": "General Purpose Sockets",
+    "name_fr": "Prises usage général",
+    "power": "3450",
     "mcb": "16A",
     "cable": "2.5mm²",
     "tube": "20mm"
   },
   "C3": {
-    "name": "Cocina y Horno (Oven & Cooker)",
+    "name": "Cocina y horno",
+    "name_es": "Cocina y horno",
+    "name_en": "Kitchen & Oven",
+    "name_fr": "Cuisine et four",
+    "power": "5750",
     "mcb": "25A",
     "cable": "6mm²",
     "tube": "25mm"
   },
   "C4": {
-    "name": "Lavadora y Lavavajillas (Laundry / Dishwasher)",
+    "name": "Lavadora / Termo",
+    "name_es": "Lavadora / Termo",
+    "name_en": "Laundry / Water Heater",
+    "name_fr": "Lave-linge / Chauffe-eau",
+    "power": "4600",
     "mcb": "20A",
     "cable": "4mm²",
     "tube": "20mm"
   },
   "C5": {
-    "name": "Tomas de Baño y Cocina (Wet Area Plugs)",
+    "name": "Baño y cocina",
+    "name_es": "Baño y cocina",
+    "name_en": "Bathroom & Kitchen",
+    "name_fr": "Salle de bain / Cuisine",
+    "power": "3450",
     "mcb": "16A",
     "cable": "2.5mm²",
     "tube": "20mm"
   },
   "C13": {
-    "name": "Vehículo Eléctrico (EV Charging)",
+    "name": "Recarga V.E.",
+    "name_es": "Recarga V.E.",
+    "name_en": "EV Charger",
+    "name_fr": "Recharge V.É.",
+    "power": "3680",
     "mcb": "16A",
     "cable": "2.5mm²",
     "tube": "25mm"

@@ -561,6 +561,92 @@
   background-color: rgba(145, 55, 175, 0.15);
 }
 
+/* --- Diagram Output Language Selector --- */
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+.output-lang-fieldset {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid rgba(145, 55, 175, 0.25);
+  background: rgba(16, 14, 22, 0.85);
+  border-radius: 8px;
+  padding: 4px 10px;
+  flex-wrap: wrap;
+}
+
+.output-lang-legend {
+  float: left;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  margin-right: 4px;
+  padding: 0;
+}
+
+.output-lang-options {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.output-lang-option {
+  display: flex;
+  align-items: center;
+}
+
+.output-lang-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.2s ease;
+}
+
+.output-lang-pill:hover {
+  border-color: rgba(168, 79, 199, 0.6);
+  color: var(--text-primary);
+}
+
+.output-lang-pill.active {
+  background: var(--primary);
+  border-color: var(--primary-light);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+input:focus-visible + .output-lang-pill {
+  outline: 2px solid #c084fc;
+  outline-offset: 2px;
+}
+
+.output-lang-note {
+  font-size: 0.76rem;
+  color: #c4b5fd;
+  margin: 0 0 14px 0;
+}
+
 /* --- PRINT MEDIA STYLES FOR VECTOR PDF EXPORTS --- */
 @media print {
   body {
@@ -584,7 +670,8 @@
   .app-footer,
   .visualizer-title,
   .canvas-footer-summary,
-  .diagram-actions-row {
+  .diagram-actions-row,
+  .output-lang-note {
     display: none !important;
   }
   

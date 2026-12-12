@@ -3,7 +3,7 @@ import rebtDefaults from '../config/rebt_defaults.json';
 import { useLanguage } from '../i18n.jsx';
 
 export default function Editor({ textCode, onTextChange }) {
-  const { t } = useLanguage();
+  const { lang, t } = useLanguage();
 
   // Inject standard circuit shorthand line
   const insertMacro = (circuitKey) => {
@@ -39,17 +39,20 @@ export default function Editor({ textCode, onTextChange }) {
           >
             {t('insert_main_line')}
           </button>
-          {Object.keys(rebtDefaults).map((key) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => insertMacro(key)}
-              className="macro-btn circuit-btn"
-              title={`${t('insert_circuit_title')} ${rebtDefaults[key].name}`}
-            >
-              + {key} ({rebtDefaults[key].mcb})
-            </button>
-          ))}
+          {Object.keys(rebtDefaults).map((key) => {
+            const circuitName = rebtDefaults[key][`name_${lang}`] || rebtDefaults[key].name;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => insertMacro(key)}
+                className="macro-btn circuit-btn"
+                title={`${t('insert_circuit_title')} ${circuitName}`}
+              >
+                + {key} ({rebtDefaults[key].mcb})
+              </button>
+            );
+          })}
         </div>
       </div>
 
