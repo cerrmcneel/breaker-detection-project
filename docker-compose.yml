@@ -59,6 +59,7 @@ services:
       - default
       - marjal_net
       - portfolio_net
+      - portal_net
 
 networks:
   default:
@@ -69,4 +70,7 @@ networks:
   portfolio_net:
     external: true
     name: ericmcneel-portfolio_default
-
+  # Red propia del portal del equipo (M4, 2026-12-13): solo cloudflared-tunnel y marjal-portal.
+  portal_net:
+    external: true
+    name: marjal-portal_net
