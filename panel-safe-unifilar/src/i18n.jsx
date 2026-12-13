@@ -1,23 +1,20 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 
 // Shares the same localStorage key as the rest of the PanelSafe site
 // (app/frontend/index.html, analysis.html, blog.html) so a language choice
 // made anywhere on the site follows the user into this app too.
 const STORAGE_KEY = 'breakerLang';
 
-// SCOPE NOTE: this only translates the app's surrounding UI (buttons, labels,
-// hints, editable-table column headers). It deliberately does NOT translate:
-//   - the SVG diagram's own embedded text (IGA GEN, Sobretensiones, D.I.,
-//     BAJO TUBO=, the CONSUMOS/Pcal/Un/Sf/Tubo/LONGITUD "cajetin" table) --
-//     that diagram is the literal document an installer submits for REBT
-//     compliance in Spain, and translating it would produce a document that
-//     doesn't match what Spanish authorities actually expect.
+// SCOPE NOTE: this translates the app's surrounding UI (buttons, labels,
+// hints, editable-table column headers). The generated unifilar diagram's
+// own language is controlled independently via `diagramLang` in
+// `src/utils/diagramI18n.js` and defaults to Spanish ('es') for REBT /
+// Industria compliance even when the UI is in English or French, with
+// options to output in Spanish, English, or French.
 //   - regional_fields.json (region names + region-specific bureaucratic
 //     field labels like "Número de Registro Territorial") -- these are
 //     official Spanish administrative paperwork terms with no translated
 //     equivalent on the actual forms an installer files.
-//   - rebt_defaults.json circuit names -- already a Spanish/English hybrid
-//     and feeds directly into the exported diagram's usage column.
 const translations = {
   en: {
     nav_home: 'Home', nav_analysis: 'AI Analyzer', nav_unifilar: 'Diagram Generator', nav_blog: 'Blog',
@@ -57,6 +54,11 @@ const translations = {
     usage_lighting: 'Lighting', usage_general_plugs: 'General Purpose Sockets', usage_bathroom_kitchen: 'Bathroom & Auxiliary Kitchen Sockets',
     usage_laundry: 'Washing Machine / Water Heater', usage_kitchen_oven: 'Kitchen & Oven', usage_ev_charger: 'Electric Vehicle Charger',
     usage_circuit_prefix: 'Circuit',
+    output_lang_label: 'Diagram Output:',
+    output_lang_es: 'ES · Español (REBT)',
+    output_lang_en: 'EN · English',
+    output_lang_fr: 'FR · Français',
+    output_lang_note: 'Spanish is selected by default for official REBT industry compliance.',
   },
   es: {
     nav_home: 'Inicio', nav_analysis: 'Analizador IA', nav_unifilar: 'Generador Unifilar', nav_blog: 'Blog',
@@ -66,7 +68,7 @@ const translations = {
     compliance_details: 'Borrador para revisión — un instalador autorizado debe validarlo antes de su presentación oficial en {region}',
     footer: 'PanelSafe Unifilar v1.0.0 | Cumplimiento Reglamento Electrotécnico de Baja Tensión (REBT) - ITC-BT-25 & UNE-EN 60617',
 
-    region_label: 'Comunidad Autónoma (Region):',
+    region_label: 'Comunidad Autónoma:',
     region_placeholder: 'Seleccione una comunidad...',
     region_metadata_suffix: 'Datos Regionales Obligatorios',
 
@@ -82,6 +84,10 @@ const translations = {
     download_png: 'Descargar PNG',
     print_pdf: 'Imprimir / Guardar PDF',
     empty_state: 'Ningún interruptor detectado. Sube una foto en la pestaña de Análisis o introduce circuitos en el editor de la izquierda.',
+    main_feed_title: 'Alimentación Principal / Derivación Individual (D.I.)',
+    main_feed_conductor: 'Conductores',
+    main_feed_cable: 'Tipo de Cable',
+    main_feed_conduit: 'Tubo / Canalización (mm)',
     table_title: 'Datos Técnicos del Cuadro Eléctrico (Editar Valores):',
     col_ref: 'Ref', col_usage: 'Uso / Consumo', col_power: 'Potencia (W)', col_voltage: 'Tensión (V)', col_cable: 'Cable (mm²)', col_tube: 'Tubo (mm)',
     unreviewed_badge: 'Sin revisar',
@@ -92,6 +98,11 @@ const translations = {
     usage_lighting: 'Alumbrado', usage_general_plugs: 'Tomas de Uso General', usage_bathroom_kitchen: 'Tomas Baño y Cocina Auxiliar',
     usage_laundry: 'Lavadora / Termo', usage_kitchen_oven: 'Cocina y Horno', usage_ev_charger: 'Cargador Vehículo Eléctrico',
     usage_circuit_prefix: 'Circuito',
+    output_lang_label: 'Idioma del esquema:',
+    output_lang_es: 'ES · Español (REBT)',
+    output_lang_en: 'EN · English',
+    output_lang_fr: 'FR · Français',
+    output_lang_note: 'Español seleccionado por defecto para cumplimiento oficial REBT / Industria.',
   },
   fr: {
     nav_home: 'Accueil', nav_analysis: 'Analyseur IA', nav_unifilar: 'Générateur de schéma', nav_blog: 'Blog',
@@ -117,6 +128,10 @@ const translations = {
     download_png: 'Télécharger PNG',
     print_pdf: 'Imprimer / Enregistrer en PDF',
     empty_state: "Aucun disjoncteur détecté. Téléversez une photo dans l'onglet Analyse ou saisissez les circuits dans l'éditeur à gauche.",
+    main_feed_title: 'Alimentation principale / Dérivation individuelle (D.I.)',
+    main_feed_conductor: 'Conducteurs',
+    main_feed_cable: 'Type de câble',
+    main_feed_conduit: 'Conduit / Gaine (mm)',
     table_title: 'Données techniques du tableau électrique (modifier les valeurs) :',
     col_ref: 'Réf', col_usage: 'Usage / Charge', col_power: 'Puissance (W)', col_voltage: 'Tension (V)', col_cable: 'Câble (mm²)', col_tube: 'Gaine (mm)',
     unreviewed_badge: 'Non vérifié',
@@ -127,6 +142,11 @@ const translations = {
     usage_lighting: 'Éclairage', usage_general_plugs: 'Prises usage général', usage_bathroom_kitchen: 'Prises salle de bain et cuisine auxiliaire',
     usage_laundry: 'Lave-linge / Chauffe-eau', usage_kitchen_oven: 'Cuisine et four', usage_ev_charger: 'Chargeur véhicule électrique',
     usage_circuit_prefix: 'Circuit',
+    output_lang_label: 'Langue du schéma :',
+    output_lang_es: 'ES · Español (REBT)',
+    output_lang_en: 'EN · English',
+    output_lang_fr: 'FR · Français',
+    output_lang_note: 'Espagnol sélectionné par défaut pour la conformité officielle REBT.',
   },
 };
 
@@ -137,6 +157,10 @@ export function LanguageProvider({ children }) {
     const saved = localStorage.getItem(STORAGE_KEY);
     return translations[saved] ? saved : 'es';
   });
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
 
   const setLang = (newLang) => {
     if (!translations[newLang]) return;

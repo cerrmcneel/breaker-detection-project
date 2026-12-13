@@ -3,15 +3,26 @@ import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch';
 import { exportSvgToImage } from '../utils/Exporter';
 import rebtDefaults from '../config/rebt_defaults.json';
 import { useLanguage } from '../i18n.jsx';
+import {
+  DEFAULT_DIAGRAM_LANG,
+  DIAGRAM_LANGS,
+  DIAGRAM_STRINGS,
+  resolveCircuitSpecs,
+  resolveCircuitUsage,
+} from '../utils/diagramI18n';
 
-// NOTE: the SVG diagram rendered below (the actual "esquema unifilar") keeps
-// its embedded text in Spanish regardless of UI language -- it's the literal
-// document an installer submits for REBT compliance in Spain. Only the
-// surrounding app UI (buttons, the editable-values table, hints) is
-// translated. See i18n.js's top comment for the full rationale.
+// NOTE: the SVG diagram ("esquema unifilar") defaults to Spanish ('es') for
+// REBT / Industria compliance regardless of the surrounding UI language,
+// while allowing the user to switch the diagram output between ES, EN, and FR.
 export default function BoardVisualizer({ parsedNodes }) {
-  const { t } = useLanguage();
+  const { lang, t } = useLanguage();
   const svgRef = useRef(null);
+
+  const [diagramLang, setDiagramLang] = useState(() => {
+    const param = new URLSearchParams(window.location.search).get('outputLang');
+    return DIAGRAM_LANGS.includes(param) ? param : DEFAULT_DIAGRAM_LANG;
+  });
+  const dStrings = DIAGRAM_STRINGS[diagramLang] || DIAGRAM_STRINGS[DEFAULT_DIAGRAM_LANG];
 
   // 1. FILTER AND GROUP NODES
   const iga = parsedNodes.find(n => n.type.toUpperCase() === 'IGA') || { type: 'IGA', rating: '40A', poles: '2P' };
@@ -52,78 +63,27 @@ export default function BoardVisualizer({ parsedNodes }) {
     setCircuitData(prev => {
       const updated = { ...prev };
       pias.forEach((pia, idx) => {
-        if (!updated[pia.id]) {
-          const targetKey = pia.target;
-          const knownDefault = targetKey && rebtDefaults[targetKey];
-
-          // Detect amperage rating from OCR/text -- fallback guess, only used
-          // when the parsed circuit target isn't a recognized REBT circuit ID.
-          const rawRating = (pia.rating || '').toUpperCase();
-          let amp = '16A';
-          if (rawRating.includes('10')) amp = '10A';
-          else if (rawRating.includes('20')) amp = '20A';
-          else if (rawRating.includes('25')) amp = '25A';
-          else if (rawRating.includes('32')) amp = '32A';
-
-          let usage = `${t('usage_circuit_prefix')} ${targetKey || `C${idx + 1}`}`;
-          let power = '3450';
-          let section = '2.5';
-          let tube = '20';
-
-          if (amp === '10A') {
-            usage = t('usage_lighting');
-            power = '2300';
-            section = '1.5';
-            tube = '18';
-          } else if (amp === '20A') {
-            usage = t('usage_laundry');
-            power = '4600';
-            section = '4.0';
-            tube = '20';
-          } else if (amp === '25A') {
-            usage = t('usage_kitchen_oven');
-            power = '5750';
-            section = '6.0';
-            tube = '25';
-          } else if (amp === '32A') {
-            usage = t('usage_ev_charger');
-            power = '7360';
-            section = '10.0';
-            tube = '32';
-          } else if (idx === 0) {
-            usage = t('usage_general_plugs');
-          } else if (idx === 1) {
-            usage = t('usage_bathroom_kitchen');
-          }
-
-          // Authoritative source: rebt_defaults.json, keyed by circuit ID --
-          // the same config Editor.jsx's macro buttons already use. Overrides
-          // the amperage/position guess above whenever the parsed circuit
-          // target matches a known ID, instead of leaving two disagreeing
-          // sources of truth for the same circuit (found via confusion-matrix
-          // review 2026-07-05: e.g. "C13" was mislabeled "Circuito C6").
-          if (knownDefault) {
-            usage = knownDefault.name;
-            section = knownDefault.cable.replace(/mm.*/i, '');
-            tube = knownDefault.tube.replace(/mm/i, '');
-          }
-
+        const existing = updated[pia.id];
+        if (!existing) {
+          const specs = resolveCircuitSpecs(pia, idx, diagramLang, rebtDefaults);
           updated[pia.id] = {
-            label: targetKey || `C${idx + 1}`,
-            usage,
-            power,
-            voltage: '230',
-            section,
-            tube,
+            ...specs,
             // HITL flag: this row is a system-generated suggestion, not a
             // human-confirmed value, until someone edits any field in it.
-            autoSuggested: true
+            autoSuggested: true,
+            usageEdited: false,
+          };
+        } else if (!existing.usageEdited) {
+          updated[pia.id] = {
+            ...existing,
+            label: pia.target || existing.label,
+            usage: resolveCircuitUsage(pia, idx, diagramLang, rebtDefaults),
           };
         }
       });
       return updated;
     });
-  }, [parsedNodes]);
+  }, [parsedNodes, diagramLang]);
 
   const handleCellChange = (id, field, value) => {
     setCircuitData(prev => ({
@@ -131,7 +91,8 @@ export default function BoardVisualizer({ parsedNodes }) {
       [id]: {
         ...prev[id],
         [field]: value,
-        autoSuggested: false
+        autoSuggested: false,
+        usageEdited: field === 'usage' ? true : prev[id]?.usageEdited,
       }
     }));
   };
@@ -166,7 +127,7 @@ export default function BoardVisualizer({ parsedNodes }) {
 
   const triggerDownload = (format) => {
     if (svgRef.current) {
-      exportSvgToImage(svgRef.current, 'esquema_unifilar', format, 2);
+      exportSvgToImage(svgRef.current, dStrings.exportFilename, format, 2);
     }
   };
 
@@ -176,18 +137,47 @@ export default function BoardVisualizer({ parsedNodes }) {
 
   return (
     <div className="visualizer-container">
-      <div className="visualizer-header-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+      <div className="visualizer-header-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '12px', flexWrap: 'wrap' }}>
         <h3 className="visualizer-title" style={{ margin: 0 }}>{t('visualizer_title')}</h3>
 
-        <div className="diagram-actions-row" style={{ display: 'flex', gap: '8px' }}>
-          <button className="macro-btn main-head-btn" onClick={() => triggerDownload('png')}>
+        <div className="diagram-actions-row" style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <fieldset className="output-lang-fieldset" data-testid="output-lang-selector">
+            <legend className="output-lang-legend">{t('output_lang_label')}</legend>
+            <div className="output-lang-options">
+              {DIAGRAM_LANGS.map((code) => (
+                <div key={code} className="output-lang-option">
+                  <input
+                    type="radio"
+                    name="diagram-output-lang"
+                    id={`diagram-lang-${code}`}
+                    value={code}
+                    checked={diagramLang === code}
+                    onChange={() => setDiagramLang(code)}
+                    className="visually-hidden"
+                  />
+                  <label
+                    htmlFor={`diagram-lang-${code}`}
+                    className={`output-lang-pill${diagramLang === code ? ' active' : ''}`}
+                  >
+                    {t(`output_lang_${code}`)}
+                  </label>
+                </div>
+              ))}
+            </div>
+          </fieldset>
+
+          <button type="button" className="macro-btn main-head-btn" onClick={() => triggerDownload('png')}>
             {t('download_png')}
           </button>
-          <button className="macro-btn main-head-btn" style={{ background: '#3b82f6', color: '#fff', borderColor: '#2563eb' }} onClick={triggerPrint}>
+          <button type="button" className="macro-btn main-head-btn" style={{ background: '#3b82f6', color: '#fff', borderColor: '#2563eb' }} onClick={triggerPrint}>
             {t('print_pdf')}
           </button>
         </div>
       </div>
+
+      {lang !== 'es' && diagramLang === 'es' && (
+        <p className="output-lang-note">{t('output_lang_note')}</p>
+      )}
 
       {pias.length === 0 ? (
         <div className="empty-visualizer-state">
@@ -200,27 +190,30 @@ export default function BoardVisualizer({ parsedNodes }) {
           <div className="diagram-editor-table" style={{ overflowX: 'auto', background: '#100e16', padding: '16px', borderRadius: '8px' }}>
             <span className="macro-label" style={{ marginBottom: '12px' }}>{t('main_feed_title')}</span>
             <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginTop: '8px' }}>
-              <label style={{ display: 'flex', flexDirection: 'column', fontSize: '0.75rem', color: '#9ca3af', gap: '4px' }}>
+              <label htmlFor="main-feed-conductors" style={{ display: 'flex', flexDirection: 'column', fontSize: '0.75rem', color: '#9ca3af', gap: '4px' }}>
                 {t('main_feed_conductor')}
                 <input
+                  id="main-feed-conductors"
                   type="text"
                   value={mainFeedData.conductorSpec}
                   onChange={(e) => handleMainFeedChange('conductorSpec', e.target.value)}
                   style={{ background: '#191722', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', padding: '4px 8px', borderRadius: '4px', width: '90px' }}
                 />
               </label>
-              <label style={{ display: 'flex', flexDirection: 'column', fontSize: '0.75rem', color: '#9ca3af', gap: '4px' }}>
+              <label htmlFor="main-feed-cable" style={{ display: 'flex', flexDirection: 'column', fontSize: '0.75rem', color: '#9ca3af', gap: '4px' }}>
                 {t('main_feed_cable')}
                 <input
+                  id="main-feed-cable"
                   type="text"
                   value={mainFeedData.cableType}
                   onChange={(e) => handleMainFeedChange('cableType', e.target.value)}
                   style={{ background: '#191722', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', padding: '4px 8px', borderRadius: '4px', width: '110px' }}
                 />
               </label>
-              <label style={{ display: 'flex', flexDirection: 'column', fontSize: '0.75rem', color: '#9ca3af', gap: '4px' }}>
+              <label htmlFor="main-feed-conduit" style={{ display: 'flex', flexDirection: 'column', fontSize: '0.75rem', color: '#9ca3af', gap: '4px' }}>
                 {t('main_feed_conduit')}
                 <input
+                  id="main-feed-conduit"
                   type="text"
                   value={mainFeedData.conduitDiameter}
                   onChange={(e) => handleMainFeedChange('conduitDiameter', e.target.value)}
@@ -235,13 +228,13 @@ export default function BoardVisualizer({ parsedNodes }) {
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem', color: '#e5e7eb', textAlign: 'left' }}>
               <thead>
                 <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                  <th style={{ padding: '8px' }}>{t('col_ref')}</th>
-                  <th style={{ padding: '8px' }}></th>
-                  <th style={{ padding: '8px' }}>{t('col_usage')}</th>
-                  <th style={{ padding: '8px' }}>{t('col_power')}</th>
-                  <th style={{ padding: '8px' }}>{t('col_voltage')}</th>
-                  <th style={{ padding: '8px' }}>{t('col_cable')}</th>
-                  <th style={{ padding: '8px' }}>{t('col_tube')}</th>
+                  <th scope="col" style={{ padding: '8px' }}>{t('col_ref')}</th>
+                  <th scope="col" style={{ padding: '8px' }}><span className="visually-hidden">{t('unreviewed_badge')}</span></th>
+                  <th scope="col" style={{ padding: '8px' }}>{t('col_usage')}</th>
+                  <th scope="col" style={{ padding: '8px' }}>{t('col_power')}</th>
+                  <th scope="col" style={{ padding: '8px' }}>{t('col_voltage')}</th>
+                  <th scope="col" style={{ padding: '8px' }}>{t('col_cable')}</th>
+                  <th scope="col" style={{ padding: '8px' }}>{t('col_tube')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -324,6 +317,9 @@ export default function BoardVisualizer({ parsedNodes }) {
                   <TransformComponent wrapperStyle={{ width: '100%', height: '72vh', cursor: 'grab', background: '#ffffff', borderRadius: '6px', border: '1px solid rgba(0,0,0,0.08)' }}>
             <svg
               ref={svgRef}
+              lang={diagramLang}
+              role="img"
+              aria-label={dStrings.svgAriaLabel}
               width={svgWidth}
               height={svgHeight}
               viewBox={`0 0 ${svgWidth} ${svgHeight}`}
@@ -339,9 +335,9 @@ export default function BoardVisualizer({ parsedNodes }) {
                 <line x1={400} y1={30} x2={400} y2={90} />
               </g>
               {drawConductorSlashes(400, 50)}
-              <text x={415} y={45} fontSize="11" fontWeight="bold" fill="#000000">D.I. ({mainFeedData.conductorSpec}) mm² Cu</text>
+              <text x={415} y={45} fontSize="11" fontWeight="bold" fill="#000000">{dStrings.diPrefix} ({mainFeedData.conductorSpec}) mm² Cu</text>
               <text x={415} y={60} fontSize="11" fill="#000000">{mainFeedData.cableType}</text>
-              <text x={415} y={75} fontSize="11" fill="#000000">BAJO TUBO={mainFeedData.conduitDiameter}mm</text>
+              <text x={415} y={75} fontSize="11" fill="#000000">{dStrings.conduitPrefix}{mainFeedData.conduitDiameter}mm</text>
 
               {/* IGA SWITCH */}
               <g stroke="#000000" strokeWidth="2" fill="none">
@@ -358,7 +354,7 @@ export default function BoardVisualizer({ parsedNodes }) {
                 
                 <line x1={400} y1={130} x2={400} y2={180} />
               </g>
-              <text x={415} y={105} fontSize="11" fontWeight="bold" fill="#000000">IGA GEN</text>
+              <text x={415} y={105} fontSize="11" fontWeight="bold" fill="#000000">{dStrings.igaLabel}</text>
               <text x={415} y={120} fontSize="11" fill="#000000">{iga.rating || '40A'} / {iga.poles || '2P'}</text>
 
               {/* SPD (Overvoltage Protector) */}
@@ -371,8 +367,8 @@ export default function BoardVisualizer({ parsedNodes }) {
                     <line x1={515} y1={170} x2={515} y2={190} />
                   </g>
                   {drawGroundSymbol(515, 190)}
-                  <text x={540} y={158} fontSize="10" fill="#000000">SPD Protec.</text>
-                  <text x={540} y={170} fontSize="10" fill="#000000">Sobretensiones</text>
+                  <text x={540} y={158} fontSize="10" fill="#000000">{dStrings.spdLine1}</text>
+                  <text x={540} y={170} fontSize="10" fill="#000000">{dStrings.spdLine2}</text>
                 </>
               )}
 
@@ -393,7 +389,7 @@ export default function BoardVisualizer({ parsedNodes }) {
                   // Move running offset
                   piaIdx += groupPiaCount;
 
-                  const rcdLabel = group.rcd.class === 'RCD_SI' ? 'ID GEN SI' : 'ID GEN';
+                  const rcdLabel = (group.rcd.type?.toUpperCase() === 'RCD_SI' || group.rcd.class === 'RCD_SI') ? dStrings.rcdSiLabel : dStrings.rcdLabel;
                   const sens = group.rcd.sensitivity || '30mA';
                   const rating = group.rcd.rating || '40A';
                   const rcdDetail = rating.includes(sens) ? rating : `${rating} / ${sens}`;
@@ -448,7 +444,7 @@ export default function BoardVisualizer({ parsedNodes }) {
                               <line x1={cX} y1={360} x2={cX} y2={600} />
                             </g>
                             {drawConductorSlashes(cX, 420)}
-                            <text x={cX + 12} y={332} fontSize="11" fontWeight="bold" fill="#000000">PIA</text>
+                            <text x={cX + 12} y={332} fontSize="11" fontWeight="bold" fill="#000000">{dStrings.piaLabel}</text>
                             <text x={cX + 12} y={347} fontSize="11" fill="#000000">{pia.rating || '16A'}</text>
 
                             {/* Conductor properties vertical text */}
@@ -459,7 +455,7 @@ export default function BoardVisualizer({ parsedNodes }) {
                               fontSize="9.5" 
                               fill="#000000"
                             >
-                              {`(2x${data.section})+TTx${data.section}mm²Cu`}
+                              {`(2x${data.section})+${dStrings.earthConductor}x${data.section}mm²Cu`}
                             </text>
                             <text 
                               x={cX + 16} 
@@ -468,7 +464,7 @@ export default function BoardVisualizer({ parsedNodes }) {
                               fontSize="9.5" 
                               fill="#000000"
                             >
-                              {`BAJO TUBO=Ø${data.tube}mm`}
+                              {`${dStrings.conduitPrefix}Ø${data.tube}mm`}
                             </text>
 
                             {/* Arrow at feeder termination */}
@@ -486,14 +482,7 @@ export default function BoardVisualizer({ parsedNodes }) {
                 const tableY = 600;
                 const rowH = 30;
                 const labelW = 150;
-                const rowTitles = [
-                  'CONSUMOS',
-                  'Pcal (W)',
-                  'Un (V)',
-                  'Sf (mm²)',
-                  'Tubo (mm)',
-                  'LONGITUD (m)'
-                ];
+                const rowTitles = dStrings.rowTitles;
 
                 return (
                   <g stroke="#000000" strokeWidth="1.5">
@@ -563,7 +552,7 @@ export default function BoardVisualizer({ parsedNodes }) {
                         <g key={pia.id} stroke="none" fill="#000000" fontSize="10" textAnchor="middle">
                           {/* Row 1: Usage label (truncated if long) */}
                           <text x={colX} y={tableY + 0 * rowH + 20}>
-                            {data.usage.length > 20 ? data.usage.substring(0, 18) + '..' : data.usage}
+                            {data.usage.length > 24 ? data.usage.substring(0, 22) + '..' : data.usage}
                           </text>
                           {/* Row 2: Power */}
                           <text x={colX} y={tableY + 1 * rowH + 20}>{data.power} W</text>

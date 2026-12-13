@@ -1375,3 +1375,16 @@ def test_active_learning_save_always_returns_a_usable_tracking_id(
     assert re.fullmatch(r"BKR-[A-Z0-9]{5}", tracking_id)
     sidecar = next((tmp_path / "data" / "active_learning").glob("*.json"))
     assert json.loads(sidecar.read_text(encoding="utf-8"))["tracking_id"] == tracking_id
+
+
+# --- S1b: era estimator respects user RCD test confirmation -----------------------------
+
+@pytest.mark.parametrize("rcd_result", ["Responsive", "Slow", "Unresponsive"])
+def test_grade_panel_layout_passes_rcd_confirmation_to_era_estimator(rcd_result):
+    from app.main import grade_panel_layout
+
+    preds = [{"class": "MCB"}, {"class": "MCB"}]  # No RCD detected, <=3 MCBs
+    _score, report = grade_panel_layout(preds, rcd_result, country="ES")
+
+    assert "Pre-1973" not in report
+    assert "anterior a 1973" not in report
