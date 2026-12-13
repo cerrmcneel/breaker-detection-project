@@ -401,6 +401,7 @@ def test_apply_deletes_exact_targets_leaves_unrelated_and_logs_safely(tmp_path, 
         "dataset_images": 2,
         "dataset_labels": 2,
         "active_learning": 2,
+        "other_copies": 0,
         "upload_log_updated": 1,
         "db_predictions": 1,
         "db_corrections": 1,
@@ -1205,3 +1206,193 @@ def test_cli_module_invocation_and_lightweight_import(tmp_path):
         check=False,
     )
     assert import_check.returncode == 0, import_check.stderr
+
+
+# --- Copies the first version of the tool missed ---------------------------------------
+
+
+def _photo(seed: int) -> bytes:
+    """A textured JPEG: unlike a flat image, re-encoding it changes its pixels."""
+    rng = np.random.default_rng(seed)
+    img = cv2.GaussianBlur(rng.integers(0, 256, (240, 320, 3), dtype=np.uint8), (7, 7), 0)
+    return cv2.imencode(".jpg", img)[1].tobytes()
+
+
+def _data_dir(root: Path) -> Path:
+    data = root / "data"
+    for sub in (
+        "images/raw_uploads",
+        "active_learning",
+        "dataset/train/images",
+        "dataset/train/labels",
+    ):
+        (data / sub).mkdir(parents=True)
+    return data
+
+
+def _entry(tid: str, name: Optional[str], blob: bytes, stored: bool = True) -> Dict[str, Any]:
+    return {
+        "tracking_id": tid,
+        "saved_filename": name,
+        "original_filename": name,
+        "training_consent": True,
+        "photo_stored": stored,
+        "duplicate": not stored,
+        "hash": image_content_hash(blob),
+    }
+
+
+def _put(path: Path, blob: bytes) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(blob)
+    return path
+
+
+def _log(data: Path, *entries: Dict[str, Any]) -> None:
+    _put(data / "images" / "upload_log.json", json.dumps(list(entries)).encode())
+
+
+def _run(data: Path, tracking_id: str, *extra: str) -> int:
+    return delete_main(["--tracking-id", tracking_id, "--data-dir", str(data), *extra])
+
+
+def test_vault_photo_re_encoded_into_the_dataset_is_deleted(tmp_path):
+    """Imports made before the importer copied bytes were re-saved with cv2."""
+    data = _data_dir(tmp_path)
+    vault = _put(data / "active_learning" / "correction_1.jpg", _photo(1))
+    (data / "active_learning" / "correction_1.json").write_text(
+        json.dumps({"tracking_id": "BKR-AAAAA", "training_consent": True, "annotations": []}),
+        encoding="utf-8",
+    )
+    copy = data / "dataset" / "train" / "images" / "correction_1.jpg"
+    assert cv2.imwrite(str(copy), cv2.imread(str(vault)))
+    assert image_content_hash(copy.read_bytes()) != image_content_hash(vault.read_bytes())
+    label = data / "dataset" / "train" / "labels" / "correction_1.txt"
+    label.write_text("0 0.5 0.5 0.1 0.1\n", encoding="utf-8")
+
+    assert _run(data, "BKR-AAAAA", "--apply") == 0
+    assert not vault.exists()
+    assert not copy.exists()
+    assert not label.exists()
+
+
+def test_copies_outside_the_three_known_folders_are_deleted(tmp_path):
+    data = _data_dir(tmp_path)
+    blob = _photo(2)
+    _log(data, _entry("BKR-AAAAA", "a.jpg", blob))
+    dataset = _put(data / "dataset" / "train" / "images" / "a.jpg", blob)
+    copies = [
+        _put(data / "images" / "raw_uploads" / "a.jpg", blob),
+        _put(data / "images" / "raw_uploads" / "renamed.jpg", blob),
+        _put(data / "images" / "discarded" / "a.jpg", blob),
+        _put(data / "images" / "needs_review" / "b.jpg", blob),
+        _put(data / "board_dataset" / "train" / "images" / "a.jpg", blob),
+        # Boxes are drawn on these, so only their place in label_check ties them to the photo.
+        _put(data / "label_check" / "train" / "a.jpg", _photo(3)),
+        dataset,
+    ]
+    labels = data / "images" / "raw_uploads" / "a.txt"
+    labels.write_text("0 0.5 0.5 0.1 0.1\n", encoding="utf-8")
+    unrelated = _put(data / "images" / "discarded" / "other.jpg", _photo(4))
+
+    assert _run(data, "BKR-AAAAA", "--apply") == 0
+    assert [p for p in copies + [labels] if p.exists()] == []
+    assert unrelated.exists()
+
+
+def test_extra_dir_is_searched_too(tmp_path):
+    data = _data_dir(tmp_path)
+    blob = _photo(5)
+    _log(data, _entry("BKR-AAAAA", "a.jpg", blob))
+    nas = _put(tmp_path / "nas" / "a.jpg", blob)
+
+    assert _run(data, "BKR-AAAAA", "--extra-dir", str(tmp_path / "nas"), "--apply") == 0
+    assert not nas.exists()
+
+
+def test_second_run_with_include_shared_deletes_what_was_skipped(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+    blob = _photo(6)
+    _put(data / "images" / "raw_uploads" / "a.jpg", blob)
+    other = _put(data / "images" / "raw_uploads" / "b.jpg", blob)
+    copy = _put(data / "dataset" / "train" / "images" / "copy.jpg", blob)
+    _log(data, _entry("BKR-AAAAA", "a.jpg", blob), _entry("BKR-BBBBB", "b.jpg", blob))
+
+    assert _run(data, "BKR-AAAAA", "--apply") == 0
+    assert copy.exists()
+    capsys.readouterr()
+
+    assert _run(data, "BKR-AAAAA", "--apply", "--include-shared") == 0
+    assert not copy.exists()
+    assert other.exists()
+
+
+def test_duplicate_upload_id_names_the_id_that_holds_the_photo(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+    blob = _photo(7)
+    kept = _put(data / "images" / "raw_uploads" / "first.jpg", blob)
+    _log(data, _entry("BKR-AAAAA", "first.jpg", blob), _entry("BKR-BBBBB", None, blob, stored=False))
+
+    for extra in ((), ("--apply",)):
+        assert _run(data, "BKR-BBBBB", *extra) == 0
+        out = capsys.readouterr().out
+        assert "NOT deleted" in out
+        assert "--tracking-id BKR-AAAAA" in out
+    assert kept.exists()
+
+
+def test_printed_command_finishes_the_job_on_the_training_pc(tmp_path, capsys):
+    """The PC has copies but none of the server's records for this ID."""
+    blob = _photo(8)
+    server = _data_dir(tmp_path / "server")
+    _put(server / "images" / "raw_uploads" / "a.jpg", blob)
+    _log(server, _entry("BKR-AAAAA", "a.jpg", blob))
+
+    pc = _data_dir(tmp_path / "pc")
+    pc_copies = [
+        _put(pc / "images" / "raw_uploads" / "a.jpg", blob),
+        _put(pc / "dataset" / "train" / "images" / "a.jpg", blob),
+    ]
+
+    assert _run(server, "BKR-AAAAA", "--apply") == 0
+    command = next(
+        line.strip()
+        for line in capsys.readouterr().out.splitlines()
+        if "--fingerprint" in line
+    )
+    argv = command.split("delete_by_tracking_id", 1)[1].split()
+
+    assert delete_main(argv + ["--data-dir", str(pc)]) == 0
+    assert [p for p in pc_copies if p.exists()] == []
+
+    # Nothing left is a success, not an unknown ID.
+    assert delete_main(argv + ["--data-dir", str(pc)]) == 0
+
+
+def test_apply_refuses_a_tracking_id_collision(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+    first = _put(data / "images" / "raw_uploads" / "a.jpg", _photo(9))
+    second = _put(data / "images" / "raw_uploads" / "b.jpg", _photo(10))
+    _log(
+        data,
+        _entry("BKR-AAAAA", "a.jpg", first.read_bytes()),
+        _entry("BKR-AAAAA", "b.jpg", second.read_bytes()),
+    )
+
+    assert _run(data, "BKR-AAAAA", "--apply") == 1
+    assert first.exists() and second.exists()
+
+    assert _run(data, "BKR-AAAAA", "--apply", "--allow-collision") == 0
+    assert not first.exists() and not second.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
+def test_rewritten_upload_log_keeps_its_permissions(tmp_path):
+    data = _data_dir(tmp_path)
+    _log(data, _entry("BKR-AAAAA", None, _photo(11)))
+    log = data / "images" / "upload_log.json"
+    log.chmod(0o644)
+
+    assert _run(data, "BKR-AAAAA", "--apply") == 0
+    assert log.stat().st_mode & 0o777 == 0o644
+    assert (data / "deletions_log.json").stat().st_mode & 0o777 == 0o644

@@ -885,14 +885,17 @@ async def save_active_learning(
 
         # The sidecar carries the record of consent next to the corrections it covers.
         # It used to be the bare annotations list; import_corrections.py reads both.
-        normalized_tracking_id = tracking_id.strip().upper() if tracking_id and tracking_id.strip() else None
+        # Every stored photo needs an ID its owner can quote to have it deleted. The
+        # client has one only if it just analysed the photo (not for a resumed
+        # draft), so issue one otherwise.
+        supplied_id = (tracking_id or "").strip().upper()
+        stored_tracking_id = supplied_id or _generate_tracking_id()
         sidecar = {
             "training_consent": True,
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "annotations": parsed_annotations,
+            "tracking_id": stored_tracking_id,
         }
-        if normalized_tracking_id:
-            sidecar["tracking_id"] = normalized_tracking_id
 
         def _persist_correction():
             os.makedirs(active_learning_dir, exist_ok=True)
@@ -904,14 +907,14 @@ async def save_active_learning(
         await run_in_threadpool(_persist_correction)
 
         # Best-effort link into the predictions audit trail (see
-        # src/storage/predictions_store.py). tracking_id is optional and the lookup
+        # src/storage/predictions_store.py). A client ID is optional and the lookup
         # can miss (stale id, predictions.db reset, or a caller that never sends
         # one) -- none of that affects the response. The correction is already
         # safely on disk above regardless of whether this linking step succeeds.
         linked_prediction_id = None
-        if normalized_tracking_id:
+        if supplied_id:
             linked_prediction_id = await run_in_threadpool(
-                find_prediction_id_by_tracking_id, normalized_tracking_id
+                find_prediction_id_by_tracking_id, supplied_id
             )
             if linked_prediction_id is not None:
                 await run_in_threadpool(
@@ -923,10 +926,14 @@ async def save_active_learning(
                 )
             else:
                 logger.info(
-                    f"active-learning correction: tracking_id {normalized_tracking_id!r} did not resolve to a prediction row."
+                    f"active-learning correction: tracking_id {supplied_id!r} did not resolve to a prediction row."
                 )
 
-        return {"status": "success", "linked_prediction_id": linked_prediction_id}
+        return {
+            "status": "success",
+            "linked_prediction_id": linked_prediction_id,
+            "tracking_id": stored_tracking_id,
+        }
     except HTTPException:
         raise
     except Exception as e:

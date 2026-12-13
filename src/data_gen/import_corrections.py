@@ -2,6 +2,7 @@ import glob
 import json
 import os
 import random
+import shutil
 
 import cv2
 
@@ -98,7 +99,9 @@ def import_corrections(active_learning_dir="data/active_learning", output_dir="d
             with open(os.path.join(lbl_out, base_name + ".txt"), 'w') as f:
                 f.write("\n".join(yolo_lines))
                 
-            cv2.imwrite(os.path.join(img_out, os.path.basename(img_path)), img)
+            # Byte for byte: re-saving a JPEG changes its pixels, and a deletion
+            # request finds copies by their pixel fingerprint.
+            shutil.copyfile(img_path, os.path.join(img_out, os.path.basename(img_path)))
             
             if is_val:
                 processed_val += 1
