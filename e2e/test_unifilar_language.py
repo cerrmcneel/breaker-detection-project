@@ -5,6 +5,7 @@ import pathlib
 import threading
 
 import pytest
+from playwright.sync_api import expect
 
 WORKTREE_ROOT = pathlib.Path(__file__).resolve().parent.parent
 FRONTEND_DIR = WORKTREE_ROOT / "app" / "frontend"
@@ -166,3 +167,46 @@ def test_switching_diagram_output_language_and_preserving_manual_edits(page, uni
     assert "CONSUMOS" in es_text
     assert "Cocina y horno" in es_text
     assert "Custom Pool Pump" in es_text
+
+
+def test_switching_language_never_shows_a_half_translated_diagram(page, unifilar_url):
+    open_unifilar(page, unifilar_url, "en")
+    # Record every DOM state, not just the one that is there when we look.
+    page.evaluate(
+        """() => {
+            window.__mixed = 0;
+            const svg = document.querySelector("svg[role='img']");
+            new MutationObserver(() => {
+                const text = svg.textContent;
+                if (text.includes('LOAD / CIRCUIT') && text.includes('Cocina y horno')) window.__mixed += 1;
+            }).observe(svg, {subtree: true, childList: true, characterData: true});
+        }"""
+    )
+
+    page.locator("label[for='diagram-lang-en']").click()
+
+    page.wait_for_function("document.querySelector(\"svg[role='img']\").textContent.includes('Kitchen & Oven')")
+    assert page.evaluate("window.__mixed") == 0
+
+
+def test_editing_the_shorthand_updates_specs_and_keeps_manual_values(page, unifilar_url):
+    open_unifilar(page, unifilar_url, "es")
+    rows = page.locator("table tbody tr")
+    # Inputs per row: usage, power, voltage, section, tube.
+    first = rows.first.locator("input")
+    second_power = rows.nth(1).locator("input").nth(1)
+    expect(first.nth(1)).to_have_value("3450")
+    second_power.fill("9999")
+
+    page.locator(".editor-textarea").fill(
+        SAMPLE_SHORTHAND.replace(
+            "[PIA:16A:2.5mm:T20] -> C2 (Tomas de Corriente)",
+            "[PIA:25A:6mm:T25] -> C3 (Cocina y Horno)",
+        )
+    )
+
+    expect(first.nth(0)).to_have_value("Cocina y horno")
+    expect(first.nth(1)).to_have_value("5750")
+    expect(first.nth(3)).to_have_value("6")
+    expect(first.nth(4)).to_have_value("25")
+    expect(second_power).to_have_value("9999")

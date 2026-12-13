@@ -1807,107 +1807,100 @@
         };
 
         // --- UNIFILAR SERIALIZATION & REDIRECT ---
+        // Order on the board: rail by rail from the top, then left to right.
+        function inRailOrder(items) {
+            const boxed = items.filter(c => Array.isArray(c.box) && c.box.length === 4);
+            const heights = boxed.map(c => c.box[3] - c.box[1]).sort((a, b) => a - b);
+            const tolerance = (heights[Math.floor(heights.length / 2)] || 0) / 2;
+            const middle = c => (c.box[1] + c.box[3]) / 2;
+            const rails = [];
+            [...boxed].sort((a, b) => middle(a) - middle(b)).forEach(c => {
+                const rail = rails[rails.length - 1];
+                if (rail && middle(c) - rail.y <= tolerance) {
+                    rail.items.push(c);
+                    rail.y = rail.items.reduce((sum, i) => sum + middle(i), 0) / rail.items.length;
+                } else {
+                    rails.push({ y: middle(c), items: [c] });
+                }
+            });
+            const ordered = rails.flatMap(rail => rail.items.sort((a, b) => a.box[0] - b.box[0]));
+            return ordered.concat(items.filter(c => !boxed.includes(c)));
+        }
+
+        // The rating in amps from a label such as "C32", "32 A" or "32"; null if none.
+        // Other numbers on a breaker (6000, 230V) are not ratings.
+        function readAmps(value) {
+            const text = String(value || '').toUpperCase();
+            const match = text.match(/\b[BCD]\s?(\d{1,3})\b/)
+                || text.match(/\b(\d{1,3})\s?A\b/)
+                || text.match(/\b(6|10|13|16|20|25|32|40|50|63|80|100|125)\b/);
+            return match ? match[1] + 'A' : null;
+        }
+
         function serializeToShorthand() {
             if (!components || components.length === 0) return '';
-            
-            const igas = components.filter(c => c.class === 'MAINBREAKER');
-            const spds = components.filter(c => c.class === 'OVERSURGE');
-            const rcds = components.filter(c => ['RCD', 'RCD_SI'].includes(c.class));
-            const mcbs = components.filter(c => c.class === 'MCB');
-            
+
+            const ordered = inRailOrder(components);
+            const isRcd = c => ['RCD', 'RCD_SI'].includes(c.class);
+            const iga = ordered.find(c => c.class === 'MAINBREAKER');
+
             let lines = [];
             lines.push("// PanelSafe Shorthand Code - Esquema Unifilar");
             lines.push("// Formato: [TIPO:RATING:CABLE:TUBO] -> Destino\n");
-            
-            let mainChain = [];
-            
-            // IGA
-            if (igas.length > 0) {
-                const iga = igas[0];
-                const rating = iga.ocr_text || iga.amperage || '40A';
-                const cleanRating = rating.endsWith('A') ? rating : rating + 'A';
-                mainChain.push(`[IGA:${cleanRating}:2P]`);
-            } else {
-                mainChain.push(`[IGA:40A:2P]`);
-            }
-            
-            // SPD
-            if (spds.length > 0) {
-                mainChain.push(`[SPD]`);
-            }
-            
-            // First RCD
-            if (rcds.length > 0) {
-                const rcd = rcds[0];
-                const rcdType = rcd.class === 'RCD_SI' ? 'RCD_SI' : 'RCD';
-                const amp = rcd.amperage || '40A';
-                const sens = rcd.sensitivity || '30mA';
-                const cleanAmp = amp.endsWith('A') ? amp : amp + 'A';
-                mainChain.push(`[${rcdType}:${cleanAmp}:${sens}:2P]`);
-            } else {
+
+            // Anything filled in because the photo did not show it is marked REVISAR.
+            const igaAmps = iga ? readAmps(iga.ocr_text) || readAmps(iga.amperage) : null;
+            if (!iga) lines.push("// REVISAR: IGA no detectado, se ha puesto 40A");
+            else if (!igaAmps) lines.push("// REVISAR: calibre del IGA no leído, se ha puesto 40A");
+            const mainChain = [`[IGA:${igaAmps || '40A'}:2P]`];
+            if (ordered.some(c => c.class === 'OVERSURGE')) mainChain.push(`[SPD]`);
+            if (!ordered.some(isRcd)) {
+                lines.push("// REVISAR: diferencial no detectado, se ha puesto 40A / 30mA");
                 mainChain.push(`[RCD:40A:30mA:2P]`);
             }
-            
             lines.push(mainChain.join(" -> "));
             lines.push("");
-            
-            // MCBs
+
+            // Each differential is followed by the circuits to its right and below.
             lines.push("// Circuitos de protección individual (REBT)");
-            mcbs.forEach((mcb, idx) => {
-                const rawVal = (mcb.ocr_text || '').toUpperCase().trim();
-                let amp = '16A';
-                let label = `C${idx + 1}`;
-                
-                const numericMatch = rawVal.match(/(\d+)/);
-                if (numericMatch) {
-                    amp = numericMatch[1] + 'A';
+            const defaults = {
+                '10A': { cable: '1.5mm', tube: 'T18', label: 'C1 (Alumbrado)' },
+                '20A': { cable: '4mm', tube: 'T20', label: 'C4 (Lavadora / Termo)' },
+                '25A': { cable: '6mm', tube: 'T25', label: 'C3 (Cocina y Horno)' },
+                '32A': { cable: '10mm', tube: 'T32', label: 'C13 (Vehículo Eléctrico)' },
+            };
+            let count16 = 0;
+            let circuit = 0;
+            ordered.forEach(item => {
+                if (isRcd(item)) {
+                    const type = item.class === 'RCD_SI' ? 'RCD_SI' : 'RCD';
+                    const amps = readAmps(item.amperage) || '40A';
+                    lines.push(`[${type}:${amps}:${item.sensitivity || '30mA'}:2P]`);
+                    return;
                 }
-                
-                let cable = '2.5mm';
-                let tube = 'T20';
-                
-                if (amp === '10A') {
-                    cable = '1.5mm';
-                    tube = 'T18';
-                    label = 'C1 (Alumbrado)';
-                } else if (amp === '16A') {
-                    cable = '2.5mm';
-                    tube = 'T20';
-                    if (idx === 0) label = 'C2 (Tomas de Corriente)';
-                    else if (idx === 1) label = 'C5 (Baños y Cocina)';
-                    else label = `C2_Aux_${idx}`;
-                } else if (amp === '20A') {
-                    cable = '4mm';
-                    tube = 'T20';
-                    label = 'C4 (Lavadora / Termo)';
-                } else if (amp === '25A') {
-                    cable = '6mm';
-                    tube = 'T25';
-                    label = 'C3 (Cocina y Horno)';
-                } else if (amp === '32A') {
-                    cable = '10mm';
-                    tube = 'T32';
-                    label = 'C13 (Vehículo Eléctrico)';
+                if (item.class !== 'MCB') return;
+
+                circuit += 1;
+                const read = readAmps(item.ocr_text);
+                if (!read) lines.push("// REVISAR: calibre no leído, se ha puesto 16A");
+                const amp = read || '16A';
+
+                if (amp === '16A') {
+                    count16 += 1;
+                    const label = count16 === 1 ? 'C2 (Tomas de Corriente)'
+                        : count16 === 2 ? 'C5 (Baños y Cocina)'
+                        : `C2_Aux_${count16 - 1}`;
+                    lines.push(`[PIA:16A:2.5mm:T20] -> ${label}`);
+                } else if (defaults[amp]) {
+                    const d = defaults[amp];
+                    lines.push(`[PIA:${amp}:${d.cable}:${d.tube}] -> ${d.label}`);
                 } else {
-                    label = `C_Circuit_${idx + 1}`;
+                    // No standard circuit for this rating: cable and conduit are left to you.
+                    lines.push(`// REVISAR: indica sección y tubo para ${amp}`);
+                    lines.push(`[PIA:${amp}] -> C_Circuit_${circuit}`);
                 }
-                
-                lines.push(`[PIA:${amp}:${cable}:${tube}] -> ${label}`);
             });
-            
-            if (rcds.length > 1) {
-                lines.push("");
-                lines.push("// Diferenciales adicionales detectados");
-                for (let i = 1; i < rcds.length; i++) {
-                    const rcd = rcds[i];
-                    const rcdType = rcd.class === 'RCD_SI' ? 'RCD_SI' : 'RCD';
-                    const amp = rcd.amperage || '40A';
-                    const sens = rcd.sensitivity || '30mA';
-                    const cleanAmp = amp.endsWith('A') ? amp : amp + 'A';
-                    lines.push(`[${rcdType}:${cleanAmp}:${sens}:2P] -> circuito_secundario_${i}`);
-                }
-            }
-            
+
             return lines.join("\n");
         }
 

@@ -94,3 +94,29 @@ export function parseUnifilarText(rawText) {
 
   return parsedNodes;
 }
+
+/**
+ * An RCD protects every circuit written after it, up to the next RCD. That covers
+ * both `[RCD] -> [PIA] -> C1` on one line and an RCD on its own line followed by
+ * its circuits. Circuits written before the first RCD hang from the first one.
+ */
+export function groupCircuitsByRcd(nodes) {
+  const groups = [];
+  const beforeFirstRcd = [];
+  nodes.forEach((node) => {
+    const type = node.type.toUpperCase();
+    if (type === 'RCD' || type === 'RCD_SI') {
+      groups.push({ rcd: node, children: [] });
+    } else if (type === 'PIA' || type === 'MCB') {
+      (groups.length ? groups[groups.length - 1].children : beforeFirstRcd).push(node);
+    }
+  });
+  if (!groups.length) {
+    groups.push({
+      rcd: { id: 'default-rcd', type: 'RCD', rating: '40A', poles: '2P', sensitivity: '30mA' },
+      children: [],
+    });
+  }
+  groups[0].children.unshift(...beforeFirstRcd);
+  return groups;
+}
