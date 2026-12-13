@@ -158,6 +158,34 @@ Model weights (`models/`) are not in the repository.
 `FAILOVER_TIMEOUT`, `INFERENCE_BUDGET`, `UPLOAD_DIR`, `PREDICTIONS_DB_PATH`.
 `docker-compose.yml` also needs `CLOUDFLARE_TUNNEL_TOKEN` in `.env`.
 
+## Handling a deletion request
+
+Users can request erasure of a stored photo and its metadata using their `tracking_id` (e.g. `BKR-XXXXX`). Always run a **dry run** first inside the gateway container to review every matched path, row count, and any collision or shared-hash warnings before deleting anything:
+
+```bash
+docker exec -w /code breaker-app python -m src.tools.delete_by_tracking_id --tracking-id BKR-XXXXX
+```
+
+Before running `--apply`, **stop the `web` service** so no concurrent upload can race with the `upload_log.json` update, run the deletion in a one-off container, and start `web` again:
+
+```bash
+docker compose stop web
+docker compose run --rm --no-deps web python -m src.tools.delete_by_tracking_id --tracking-id BKR-XXXXX --apply
+docker compose start web
+```
+
+With `--apply`, the tool deletes the kept photo, vault image/JSON pairs, and the `predictions` + linked `corrections` rows from `data/predictions.db` (honouring `PREDICTIONS_DB_PATH` / `UPLOAD_DIR` when `--db` / `--data-dir` are not given). It also deletes every other pixel-matched copy under `data/` (dataset, `discarded/`, `needs_review/`, derived datasets) with its `.txt` label. If a pixel hash is also claimed by another stored record, affected files are flagged in the dry run and skipped unless `--include-shared` is passed. It keeps the consent log entry in `data/images/upload_log.json` (including the photo's fingerprint) with `saved_filename` cleared and a `deleted_on_request` timestamp added, and appends a count-only audit entry (no filenames, hashes, or image data) to `data/deletions_log.json`. An unknown tracking ID exits non-zero without touching disk; re-running on an already-deleted ID removes anything left and keeps the original deletion timestamp.
+
+**One run covers one machine.** The server run prints a second command with `--fingerprint` values. Run it on the training PC too, adding `--extra-dir <folder>` for any copy kept outside `data/`, such as the NAS folder `sync_nas` reads from:
+
+```bash
+python -m src.tools.delete_by_tracking_id --tracking-id BKR-XXXXX --fingerprint <hash> --apply
+```
+
+`sync_uploads` reads the server's log and will not push a deleted photo back. It lists any it still finds on the PC. Not covered: backups, and cropped close-ups of single breakers made by `prepare_button_dataset` or `seed_cropper`, which no fingerprint can match.
+
+The tool and these changes reach the server only with the next image rebuild.
+
 ## About the developer
 
 With a professional background as an **electrician** and **ESL teacher**, I am moving into

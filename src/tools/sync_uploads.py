@@ -13,6 +13,8 @@ data while believing it had everything.
 Behaviour
 ---------
 * **Additive only. Nothing is ever deleted**, on either side.
+* A photo deleted on request (see ``delete_by_tracking_id``) is never pushed
+  back to the VM. It is reported, with the command that removes it here.
 * Files are matched by CONTENT (sha256 of the bytes), not by name, so an image
   already present under a different filename is not copied in again.
 * Same name + different content is reported as a CONFLICT and skipped, never
@@ -31,10 +33,14 @@ Environment (optional; defaults target the current deployment)
 """
 import argparse
 import hashlib
+import json
 import os
+import posixpath
 import subprocess
 import sys
 import tempfile
+
+from src.image_hash import image_content_hash
 
 LOCAL_DIR = os.path.join("data", "images", "raw_uploads")
 VM_HOST = os.getenv("PANELSAFE_VM_HOST", "eric-mcneel@192.168.1.168")
@@ -99,6 +105,52 @@ def remote_inventory():
             digest, name = line.split("\t", 1)
             out[name] = digest
     return out
+
+
+def remote_upload_log():
+    """The VM's consent log, which records what has been deleted on request.
+
+    A missing log means nothing was ever logged. A log that cannot be read stops
+    the sync: pushing without it could restore a deleted photo.
+    """
+    path = posixpath.join(posixpath.dirname(VM_DIR), "upload_log.json")
+    proc = subprocess.run(
+        ["ssh", *SSH_OPTS, VM_HOST, f"if [ -e {path} ]; then cat {path}; else echo '[]'; fi"],
+        capture_output=True, text=True, encoding="utf-8",
+    )
+    if proc.returncode != 0:
+        raise SystemExit(f"could not read {VM_HOST}:{path}\n{proc.stderr.strip()}")
+    return json.loads(proc.stdout)
+
+
+def deleted_fingerprints(entries):
+    """``{pixel hash: tracking ID}`` for deleted photos no other record still holds."""
+    stored = [e for e in entries
+              if isinstance(e, dict) and e.get("hash") and e.get("photo_stored") is not False]
+    wanted = {e["hash"] for e in stored if not e.get("deleted_on_request")}
+    return {e["hash"]: e.get("tracking_id") for e in stored
+            if e.get("deleted_on_request") and e["hash"] not in wanted}
+
+
+def split_deleted(names, deleted):
+    """Which local files must not be pushed: ``{name: (tracking ID, hash)}``.
+
+    Label files follow their photo.
+    """
+    blocked = {}
+    for name in names:
+        if name.lower().endswith(".txt"):
+            continue
+        with open(os.path.join(LOCAL_DIR, name), "rb") as f:
+            digest = image_content_hash(f.read())
+        if digest in deleted:
+            blocked[name] = (deleted[digest], digest)
+    stems = {os.path.splitext(name)[0]: value for name, value in blocked.items()}
+    for name in names:
+        stem, ext = os.path.splitext(name)
+        if ext.lower() == ".txt" and stem in stems:
+            blocked[name] = stems[stem]
+    return blocked
 
 
 def _filelist(names):
@@ -189,6 +241,11 @@ def main():
     to_push = sorted(n for n, h in local.items() if h not in remote_hashes)
     conflicts = sorted(n for n in set(local) & set(remote) if local[n] != remote[n])
 
+    blocked = {}
+    if to_push and not args.pull_only:
+        blocked = split_deleted(to_push, deleted_fingerprints(remote_upload_log()))
+    to_push = [n for n in to_push if n not in blocked]
+
     print(f"local : {len(local):>4} files ({len(local_hashes)} distinct)")
     print(f"VM    : {len(remote):>4} files ({len(remote_hashes)} distinct)")
     print(f"\nmissing locally (would PULL): {len(to_pull)}")
@@ -199,6 +256,15 @@ def main():
         print(f"  -> {n}")
     if len(to_push) > 40:
         print(f"  ... and {len(to_push) - 40} more")
+
+    if blocked:
+        print(f"\n!! {len(blocked)} file(s) here belong to deletion requests -- NOT pushed:")
+        for n in sorted(blocked):
+            print(f"  xx {n}")
+        print("Delete them from this machine:")
+        for tracking_id, digest in sorted(set(blocked.values()), key=str):
+            print(f"  python -m src.tools.delete_by_tracking_id --tracking-id {tracking_id} "
+                  f"--fingerprint {digest} --apply")
 
     if conflicts:
         print(f"\n!! {len(conflicts)} CONFLICT(S): same name, different content -- skipped, resolve by hand")
@@ -224,7 +290,7 @@ def main():
 
     # Re-inventory so the exit state is verified, not assumed.
     local2, remote2 = local_inventory(), remote_inventory()
-    only_local = set(local2.values()) - set(remote2.values())
+    only_local = set(local2.values()) - set(remote2.values()) - {local2.get(n) for n in blocked}
     only_remote = set(remote2.values()) - set(local2.values())
     print(f"\nafter sync: local {len(local2)} / VM {len(remote2)}  "
           f"| content only-local {len(only_local)}, only-VM {len(only_remote)}")

@@ -3,6 +3,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import time
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
@@ -1357,6 +1358,23 @@ def test_spanish_rules_apply_when_the_user_says_spain_in_any_spelling(country):
 
     assert score == 100 - 10 - 3                          # IGA -10, surge not seen -3
     assert "REBT" in report
+
+
+# --- /active-learning/save: every stored photo gets a tracking ID ----------------------
+
+
+@pytest.mark.parametrize("supplied", [None, "   "])
+def test_active_learning_save_always_returns_a_usable_tracking_id(
+    client, tmp_path, monkeypatch, supplied
+):
+    """Without an ID the person has nothing to quote when asking for deletion."""
+    monkeypatch.chdir(tmp_path)
+    resp = _vault_post(client, {**CONSENT, **({"tracking_id": supplied} if supplied else {})})
+
+    tracking_id = resp.json()["tracking_id"]
+    assert re.fullmatch(r"BKR-[A-Z0-9]{5}", tracking_id)
+    sidecar = next((tmp_path / "data" / "active_learning").glob("*.json"))
+    assert json.loads(sidecar.read_text(encoding="utf-8"))["tracking_id"] == tracking_id
 
 
 # --- S1b: era estimator respects user RCD test confirmation -----------------------------
