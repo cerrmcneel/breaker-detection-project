@@ -38,20 +38,53 @@ export function parseUnifilarText(rawText) {
         let poles = '';
         let cable = '';
         let tube = '';
-        
+        let curve = '';
+        let breakingCapacity = '';
+        let sensitivity = '';
+        let rcdType = '';
+        let selective = false;
+        let length = '';
+        let powerKw = '';
+        let subtype = '';
+        let finalType = type;
+
         // Parse parameters dynamically using regex checks
         for (let i = 1; i < parts.length; i++) {
           const part = parts[i];
-          if (/^\d+A$/.test(part)) {
-            rating = part;
-          } else if (/^\d+P$/.test(part)) {
-            poles = part;
-          } else if (/^\d+mA$/.test(part)) {
-            rating = rating ? `${rating} / ${part}` : part;
-          } else if (/^[\d\.]+(?:mm²?)$/.test(part)) {
+          const upper = part.toUpperCase();
+
+          if (/^([BCD])(\d+)A?$/i.test(part)) {
+            const m = part.match(/^([BCD])(\d+)A?$/i);
+            curve = m[1].toUpperCase();
+            rating = `${m[2]}A`;
+          } else if (/^[BCD]$/i.test(part)) {
+            curve = upper;
+          } else if (/^\d+(?:[.,]\d+)?kA$/i.test(part)) {
+            breakingCapacity = part.replace(',', '.');
+          } else if (/^\d+(?:[.,]\d+)?kW$/i.test(part)) {
+            powerKw = part.replace(',', '.');
+          } else if (/^\d+A$/i.test(part)) {
+            rating = `${parseInt(part, 10)}A`;
+          } else if (/^(?:1P\+N|3P\+N|\d+P)$/i.test(part)) {
+            poles = upper;
+          } else if (/^\d+mA$/i.test(part)) {
+            sensitivity = `${parseInt(part, 10)}mA`;
+            rating = rating ? `${rating} / ${sensitivity}` : sensitivity;
+          } else if (/^(?:AC|A|F|B)$/i.test(part) && finalType.toUpperCase().startsWith('RCD')) {
+            rcdType = upper;
+          } else if (upper === 'SI' && finalType.toUpperCase().startsWith('RCD')) {
+            finalType = 'RCD_SI';
+          } else if (upper === 'S' && finalType.toUpperCase().startsWith('RCD')) {
+            selective = true;
+          } else if (/^[\d.]+(?:mm²?)$/i.test(part)) {
             cable = part;
           } else if (/^(?:T\d+|\d+mm)$/i.test(part)) {
             tube = part;
+          } else if (/^L?(\d+(?:\.\d+)?)m$/i.test(part)) {
+            const lm = part.match(/^L?(\d+(?:\.\d+)?)m$/i);
+            length = lm[1];
+          } else if (/^(?:TIPO\s*[123]|COMBI)$/i.test(part)) {
+            subtype = part;
           } else {
             // Default fallback
             if (!rating) rating = part;
@@ -61,11 +94,19 @@ export function parseUnifilarText(rawText) {
         lineNodes.push({
           id: `node-${index}-${segIndex}`,
           lineIndex: index,
-          type,
+          type: finalType,
           rating,
           poles,
           cable,
           tube,
+          curve,
+          breakingCapacity,
+          sensitivity,
+          rcdType,
+          selective,
+          length,
+          powerKw,
+          subtype,
           raw: seg
         });
       } else {

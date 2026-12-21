@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch';
-import { exportSvgToImage } from '../utils/Exporter';
+import { exportSvgToFile, exportSvgToImage } from '../utils/Exporter';
 import rebtDefaults from '../config/rebt_defaults.json';
 import { useLanguage } from '../i18n.jsx';
 import { groupCircuitsByRcd } from '../parser/diagramParser';
@@ -11,11 +11,48 @@ import {
   is16A,
   resolveCircuitSpecs,
 } from '../utils/diagramI18n';
+import {
+  calculateDiSummary,
+  calculateVoltageDrop,
+  evaluatePanelCompliance,
+  parseNumericValue,
+} from '../utils/rebtCalculator';
+
+const WARNING_KEY_MAP = {
+  di_min_section: 'warn_di_min_section',
+  di_vdrop: 'warn_di_vdrop',
+  di_ampacity: 'warn_di_ampacity',
+  circuit_vdrop: 'warn_circuit_vdrop',
+  rcd_max_circuits: 'warn_rcd_max_circuits',
+  iga_icc: 'warn_iga_icc',
+  earth_touch_voltage: 'warn_earth_touch',
+};
+
+const COMPACT_INPUT_STYLE = {
+  background: '#191722',
+  border: '1px solid rgba(255,255,255,0.1)',
+  color: '#fff',
+  padding: '4px 8px',
+  borderRadius: '4px',
+};
+
+const LABEL_COL_STYLE = {
+  display: 'flex',
+  flexDirection: 'column',
+  fontSize: '0.75rem',
+  color: '#9ca3af',
+  gap: '4px',
+};
 
 // NOTE: the SVG diagram ("esquema unifilar") defaults to Spanish ('es') for
 // REBT / Industria compliance regardless of the surrounding UI language,
 // while allowing the user to switch the diagram output between ES, EN, and FR.
-export default function BoardVisualizer({ parsedNodes }) {
+export default function BoardVisualizer({
+  parsedNodes,
+  selectedRegion = '',
+  metadataValues = {},
+  titleBlockData = {},
+}) {
   const { lang, t } = useLanguage();
   const svgRef = useRef(null);
 
@@ -28,40 +65,85 @@ export default function BoardVisualizer({ parsedNodes }) {
   // 1. FILTER AND GROUP NODES
   const iga = parsedNodes.find(n => n.type.toUpperCase() === 'IGA') || { type: 'IGA', rating: '40A', poles: '2P' };
   const spd = parsedNodes.find(n => n.type.toUpperCase() === 'SPD');
-  // Circuits grouped under their differentials. Columns, table rows and names all
-  // follow this order, so each sub-busbar spans exactly its own circuits.
   const groups = groupCircuitsByRcd(parsedNodes);
   const rcdGroups = groups.filter(g => g.children.length > 0);
   const emptyRcdCount = groups.length - rcdGroups.length;
   const pias = rcdGroups.flatMap(g => g.children);
 
-  // 2. EDITABLE CIRCUIT CHARACTERISTICS (THE BOTTOM TABLE DATA)
-  // Only what a person typed into the table is state, keyed by node id.
+  // 2. EDITABLE CIRCUIT CHARACTERISTICS & ENVELOPE STATE
   const [manualValues, setManualValues] = useState({});
 
-  // Main incoming feed (Derivación Individual) spec -- was hardcoded text in
-  // the SVG with no way to edit it. Defaults match the previous hardcoded
-  // values so existing diagrams don't visually change until edited.
   const [mainFeedData, setMainFeedData] = useState({
+    supplyPhase: null, // null = auto from IGA poles ('single' | 'three')
     conductorSpec: null,
+    material: 'Cu',
     cableType: 'RZ1-K (AS)',
     conduitDiameter: '32',
+    lengthMeters: '15',
+    installationMethod: null,
+    meterLocation: 'cpm',
+    cgpFuse: '63A',
+    earthingSystem: 'TT',
+    earthResistance: '',
+    peSpec: '16mm² Cu / 3m',
+    igaCurve: null,
+    igaBreakingKa: null,
   });
-  // Until someone types a value, single-phase (2P) has 2 conductors, three-phase 4.
-  const conductorSpec = mainFeedData.conductorSpec ?? (/^[34]P$/.test(iga.poles || '') ? '4x10' : '2x10');
 
-  // Everything else is worked out from the shorthand and the diagram language on
-  // each render, so the table and the drawing can never lag behind either one.
-  // HITL flag: a row is a system-generated suggestion until someone edits it.
+  const supplyPhase = mainFeedData.supplyPhase ?? (/^[34]P/.test(iga.poles || '') ? 'three' : 'single');
+  const supplyVoltage = supplyPhase === 'three' ? 400 : 230;
+  const conductorSpec = mainFeedData.conductorSpec ?? (supplyPhase === 'three' ? '4x10' : '2x10');
+  const installationMethod = mainFeedData.installationMethod ?? (supplyPhase === 'three' ? 'B2' : 'B1');
+  const igaCurve = mainFeedData.igaCurve ?? (iga.curve || 'C');
+  const igaBreakingKa = mainFeedData.igaBreakingKa ?? (iga.breakingCapacity || '6kA');
+
   const circuits16A = pias.filter(is16A);
-  const circuitData = Object.fromEntries(pias.map((pia, idx) => [
-    pia.id,
-    {
-      ...resolveCircuitSpecs(pia, idx, diagramLang, rebtDefaults, circuits16A.indexOf(pia)),
+  const circuitData = Object.fromEntries(pias.map((pia, idx) => {
+    const base = resolveCircuitSpecs(pia, idx, diagramLang, rebtDefaults, circuits16A.indexOf(pia));
+    const merged = {
+      ...base,
       ...manualValues[pia.id],
       autoSuggested: !manualValues[pia.id],
+    };
+    const isThreePole = /^[34]P/.test(pia.poles || '');
+    const circuitVdrop = calculateVoltageDrop({
+      powerWatts: merged.power,
+      voltage: merged.voltage,
+      phase: isThreePole ? 'three' : 'single',
+      lengthMeters: merged.length,
+      sectionMm2: merged.section,
+      material: mainFeedData.material,
+      insulation: 'PVC',
+    });
+    return [pia.id, { ...merged, vdropPercent: circuitVdrop ? circuitVdrop.percent : null }];
+  }));
+
+  const diSummary = calculateDiSummary({
+    phase: supplyPhase,
+    voltage: supplyVoltage,
+    igaAmps: parseNumericValue(iga.rating) || 40,
+    conductorSpec,
+    material: mainFeedData.material,
+    cableType: mainFeedData.cableType,
+    lengthMeters: mainFeedData.lengthMeters,
+    installationMethod,
+    meterLocation: mainFeedData.meterLocation,
+  });
+
+  const complianceWarnings = evaluatePanelCompliance({
+    diSummary,
+    supplyConfig: {
+      presumedIccKa: metadataValues.icc,
+      igaBreakingKa,
+      earthResistanceOhm: mainFeedData.earthResistance,
+      interiorVdropLimit: 3.0,
     },
-  ]));
+    rcdGroups,
+    circuitResults: pias.map((p) => ({
+      label: circuitData[p.id]?.label || p.id,
+      vdropPercent: circuitData[p.id]?.vdropPercent ?? null,
+    })),
+  });
 
   const handleCellChange = (id, field, value) => {
     setManualValues(prev => ({ ...prev, [id]: { ...prev[id], [field]: value } }));
@@ -71,14 +153,13 @@ export default function BoardVisualizer({ parsedNodes }) {
     setMainFeedData(prev => ({ ...prev, [field]: value }));
   };
 
-  // 3. LAYOUT MATHEMATICS
+  // 3. LAYOUT MATHEMATICS (keep svgHeight = 930 for 1-page A4 landscape @media print)
   const totalPiasCount = pias.length || 1;
   const colWidth = 160;
   const tableXStart = 150;
   const svgWidth = Math.max(1000, tableXStart + totalPiasCount * colWidth + 50);
   const svgHeight = 930;
 
-  // Render SVG Symbol functions
   const drawConductorSlashes = (x, y) => (
     <g stroke="#000000" strokeWidth="1.5">
       <line x1={x - 6} y1={y - 3} x2={x + 6} y2={y + 3} />
@@ -96,21 +177,34 @@ export default function BoardVisualizer({ parsedNodes }) {
   );
 
   const triggerDownload = (format) => {
-    if (svgRef.current) {
-      exportSvgToImage(svgRef.current, dStrings.exportFilename, format, 2);
+    if (!svgRef.current) return;
+    if (format === 'svg') {
+      exportSvgToFile(svgRef.current, dStrings.exportFilename);
+      return;
     }
+    exportSvgToImage(svgRef.current, dStrings.exportFilename, format, 2);
   };
 
   const triggerPrint = () => {
     window.print();
   };
 
+  const installerName =
+    metadataValues.installer_company || metadataValues.company_name || metadataValues.installer_name || '';
+  const installerReg =
+    metadataValues.reg_number || metadataValues.cert_number || metadataValues.installer_id
+    || metadataValues.puds_code || metadataValues.installer_license || metadataValues.exp_number || '';
+  const showTitleBlock = titleBlockData.showTitleBlock !== false;
+  const showLegend = titleBlockData.showLegend !== false;
+  const titleBlockX = Math.max(440, svgWidth - 550);
+  const titleBlockW = svgWidth - 10 - titleBlockX;
+
   return (
     <div className="visualizer-container">
       <div className="visualizer-header-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '12px', flexWrap: 'wrap' }}>
         <h3 className="visualizer-title" style={{ margin: 0 }}>{t('visualizer_title')}</h3>
 
-        <div className="diagram-actions-row" style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="diagram-actions-row" style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
           <fieldset className="output-lang-fieldset" data-testid="output-lang-selector">
             <legend className="output-lang-legend">{t('output_lang_label')}</legend>
             <div className="output-lang-options">
@@ -139,6 +233,9 @@ export default function BoardVisualizer({ parsedNodes }) {
           <button type="button" className="macro-btn main-head-btn" onClick={() => triggerDownload('png')}>
             {t('download_png')}
           </button>
+          <button type="button" className="macro-btn main-head-btn" data-testid="download-svg-btn" onClick={() => triggerDownload('svg')}>
+            {t('download_svg')}
+          </button>
           <button type="button" className="macro-btn main-head-btn" style={{ background: '#3b82f6', color: '#fff', borderColor: '#2563eb' }} onClick={triggerPrint}>
             {t('print_pdf')}
           </button>
@@ -160,43 +257,228 @@ export default function BoardVisualizer({ parsedNodes }) {
       ) : (
         <div className="diagram-stack" style={{ display: 'flex', flexDirection: 'column', gap: '20px', background: '#1c1924', padding: '20px', borderRadius: '12px', border: '1px solid rgba(145, 55, 175, 0.2)' }}>
 
-          {/* 4. INTERACTIVE SIDEBAR CONTROLS TO MANUALLY EDIT ATTRIBUTES */}
+          {/* 4A. MAIN FEED / D.I. & HEADER ENVELOPE CONTROLS */}
           <div className="diagram-editor-table" style={{ overflowX: 'auto', background: '#100e16', padding: '16px', borderRadius: '8px' }}>
             <span className="macro-label" style={{ marginBottom: '12px' }}>{t('main_feed_title')}</span>
             <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginTop: '8px' }}>
-              <label htmlFor="main-feed-conductors" style={{ display: 'flex', flexDirection: 'column', fontSize: '0.75rem', color: '#9ca3af', gap: '4px' }}>
+              <label htmlFor="supply-phase-select" style={LABEL_COL_STYLE}>
+                {t('supply_type')}
+                <select
+                  id="supply-phase-select"
+                  value={supplyPhase}
+                  onChange={(e) => handleMainFeedChange('supplyPhase', e.target.value)}
+                  style={{ ...COMPACT_INPUT_STYLE, width: '140px' }}
+                >
+                  <option value="single">{t('supply_single')}</option>
+                  <option value="three">{t('supply_three')}</option>
+                </select>
+              </label>
+
+              <label htmlFor="main-feed-conductors" style={LABEL_COL_STYLE}>
                 {t('main_feed_conductor')}
                 <input
                   id="main-feed-conductors"
                   type="text"
                   value={conductorSpec}
                   onChange={(e) => handleMainFeedChange('conductorSpec', e.target.value)}
-                  style={{ background: '#191722', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', padding: '4px 8px', borderRadius: '4px', width: '90px' }}
+                  style={{ ...COMPACT_INPUT_STYLE, width: '90px' }}
                 />
               </label>
-              <label htmlFor="main-feed-cable" style={{ display: 'flex', flexDirection: 'column', fontSize: '0.75rem', color: '#9ca3af', gap: '4px' }}>
+
+              <label htmlFor="di-material-select" style={LABEL_COL_STYLE}>
+                {t('di_material')}
+                <select
+                  id="di-material-select"
+                  value={mainFeedData.material}
+                  onChange={(e) => handleMainFeedChange('material', e.target.value)}
+                  style={{ ...COMPACT_INPUT_STYLE, width: '68px' }}
+                >
+                  <option value="Cu">Cu</option>
+                  <option value="Al">Al</option>
+                </select>
+              </label>
+
+              <label htmlFor="main-feed-cable" style={LABEL_COL_STYLE}>
                 {t('main_feed_cable')}
                 <input
                   id="main-feed-cable"
                   type="text"
                   value={mainFeedData.cableType}
                   onChange={(e) => handleMainFeedChange('cableType', e.target.value)}
-                  style={{ background: '#191722', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', padding: '4px 8px', borderRadius: '4px', width: '110px' }}
+                  style={{ ...COMPACT_INPUT_STYLE, width: '110px' }}
                 />
               </label>
-              <label htmlFor="main-feed-conduit" style={{ display: 'flex', flexDirection: 'column', fontSize: '0.75rem', color: '#9ca3af', gap: '4px' }}>
+
+              <label htmlFor="main-feed-conduit" style={LABEL_COL_STYLE}>
                 {t('main_feed_conduit')}
                 <input
                   id="main-feed-conduit"
                   type="text"
                   value={mainFeedData.conduitDiameter}
                   onChange={(e) => handleMainFeedChange('conduitDiameter', e.target.value)}
-                  style={{ background: '#191722', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', padding: '4px 8px', borderRadius: '4px', width: '70px' }}
+                  style={{ ...COMPACT_INPUT_STYLE, width: '70px' }}
                 />
+              </label>
+
+              <label htmlFor="di-length-input" style={LABEL_COL_STYLE}>
+                {t('di_length')}
+                <input
+                  id="di-length-input"
+                  type="text"
+                  inputMode="decimal"
+                  value={mainFeedData.lengthMeters}
+                  onChange={(e) => handleMainFeedChange('lengthMeters', e.target.value)}
+                  style={{ ...COMPACT_INPUT_STYLE, width: '72px' }}
+                />
+              </label>
+
+              <label htmlFor="di-method-select" style={LABEL_COL_STYLE}>
+                {t('di_method')}
+                <select
+                  id="di-method-select"
+                  value={installationMethod}
+                  onChange={(e) => handleMainFeedChange('installationMethod', e.target.value)}
+                  style={{ ...COMPACT_INPUT_STYLE, width: '76px' }}
+                >
+                  {['A1', 'B1', 'B2', 'C', 'E', 'F'].map((m) => (
+                    <option key={m} value={m}>{m}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label htmlFor="di-meter-select" style={LABEL_COL_STYLE}>
+                {t('di_meter_loc')}
+                <select
+                  id="di-meter-select"
+                  value={mainFeedData.meterLocation}
+                  onChange={(e) => handleMainFeedChange('meterLocation', e.target.value)}
+                  style={{ ...COMPACT_INPUT_STYLE, width: '150px' }}
+                >
+                  <option value="cpm">{t('meter_cpm')}</option>
+                  <option value="parcial">{t('meter_parcial')}</option>
+                  <option value="centralizado">{t('meter_centralizado')}</option>
+                </select>
+              </label>
+
+              <label htmlFor="cgp-fuse-input" style={LABEL_COL_STYLE}>
+                {t('cgp_fuse')}
+                <input
+                  id="cgp-fuse-input"
+                  type="text"
+                  value={mainFeedData.cgpFuse}
+                  onChange={(e) => handleMainFeedChange('cgpFuse', e.target.value)}
+                  style={{ ...COMPACT_INPUT_STYLE, width: '70px' }}
+                />
+              </label>
+
+              <label htmlFor="earthing-system-select" style={LABEL_COL_STYLE}>
+                {t('earthing_system')}
+                <select
+                  id="earthing-system-select"
+                  value={mainFeedData.earthingSystem}
+                  onChange={(e) => handleMainFeedChange('earthingSystem', e.target.value)}
+                  style={{ ...COMPACT_INPUT_STYLE, width: '76px' }}
+                >
+                  <option value="TT">TT</option>
+                  <option value="TN-S">TN-S</option>
+                  <option value="IT">IT</option>
+                </select>
+              </label>
+
+              <label htmlFor="earth-resistance-input" style={LABEL_COL_STYLE}>
+                {t('earth_resistance')}
+                <input
+                  id="earth-resistance-input"
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="37"
+                  value={mainFeedData.earthResistance}
+                  onChange={(e) => handleMainFeedChange('earthResistance', e.target.value)}
+                  style={{ ...COMPACT_INPUT_STYLE, width: '70px' }}
+                />
+              </label>
+
+              <label htmlFor="pe-spec-input" style={LABEL_COL_STYLE}>
+                {t('pe_spec')}
+                <input
+                  id="pe-spec-input"
+                  type="text"
+                  value={mainFeedData.peSpec}
+                  onChange={(e) => handleMainFeedChange('peSpec', e.target.value)}
+                  style={{ ...COMPACT_INPUT_STYLE, width: '125px' }}
+                />
+              </label>
+
+              <label htmlFor="iga-curve-select" style={LABEL_COL_STYLE}>
+                {t('iga_curve')}
+                <select
+                  id="iga-curve-select"
+                  value={igaCurve}
+                  onChange={(e) => handleMainFeedChange('igaCurve', e.target.value)}
+                  style={{ ...COMPACT_INPUT_STYLE, width: '68px' }}
+                >
+                  <option value="C">C</option>
+                  <option value="B">B</option>
+                  <option value="D">D</option>
+                </select>
+              </label>
+
+              <label htmlFor="iga-breaking-select" style={LABEL_COL_STYLE}>
+                {t('iga_breaking')}
+                <select
+                  id="iga-breaking-select"
+                  value={igaBreakingKa}
+                  onChange={(e) => handleMainFeedChange('igaBreakingKa', e.target.value)}
+                  style={{ ...COMPACT_INPUT_STYLE, width: '78px' }}
+                >
+                  <option value="4.5kA">4.5 kA</option>
+                  <option value="6kA">6 kA</option>
+                  <option value="10kA">10 kA</option>
+                  <option value="15kA">15 kA</option>
+                </select>
               </label>
             </div>
           </div>
 
+          {/* 4B. LIVE REBT SUMMARY & COMPLIANCE WARNINGS */}
+          <div className="diagram-editor-table no-print" data-testid="rebt-compliance-panel" style={{ background: '#100e16', padding: '14px 16px', borderRadius: '8px' }}>
+            <span className="macro-label">{t('rebt_summary_title')}</span>
+            <div className="rebt-metrics-row">
+              <div className="rebt-metric-pill ok">
+                <span>{t('max_power_label')}:</span>
+                <strong>{diSummary.maxPowerKw !== null ? `${diSummary.maxPowerKw.toFixed(2)} kW` : '—'}</strong>
+              </div>
+              <div className={`rebt-metric-pill ${diSummary.vdropPercent !== null && diSummary.vdropPercent > diSummary.vdropLimit ? 'warn' : 'ok'}`}>
+                <span>{t('di_vdrop_label')}:</span>
+                <strong>
+                  {diSummary.vdropPercent !== null
+                    ? `${diSummary.vdropPercent.toFixed(2)}% / ${diSummary.vdropLimit.toFixed(1)}%`
+                    : '—'}
+                </strong>
+              </div>
+              <div className={`rebt-metric-pill ${diSummary.ampacityCorrectedAmps !== null && diSummary.ampacityCorrectedAmps < diSummary.igaAmps ? 'warn' : 'ok'}`}>
+                <span>{t('di_ampacity_label')}:</span>
+                <strong>
+                  {diSummary.ampacityCorrectedAmps !== null
+                    ? `${diSummary.ampacityCorrectedAmps.toFixed(1)} A ≥ ${diSummary.igaAmps} A`
+                    : '—'}
+                </strong>
+              </div>
+            </div>
+            {complianceWarnings.length === 0 ? (
+              <p className="rebt-ok-banner">{t('rebt_ok')}</p>
+            ) : (
+              <ul className="rebt-avisos-list" role="status">
+                {complianceWarnings.map((w, idx) => (
+                  <li key={`${w.key}-${idx}`}>
+                    {t(WARNING_KEY_MAP[w.key] || w.key, { code: w.code, ...w.params })}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* 4C. EDITABLE CIRCUITS TABLE (keep exact 6 <input>s per <tr>) */}
           <div className="diagram-editor-table" style={{ overflowX: 'auto', background: '#100e16', padding: '16px', borderRadius: '8px' }}>
             <span className="macro-label" style={{ marginBottom: '12px' }}>{t('table_title')}</span>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem', color: '#e5e7eb', textAlign: 'left' }}>
@@ -210,11 +492,13 @@ export default function BoardVisualizer({ parsedNodes }) {
                   <th scope="col" style={{ padding: '8px' }}>{t('col_cable')}</th>
                   <th scope="col" style={{ padding: '8px' }}>{t('col_tube')}</th>
                   <th scope="col" style={{ padding: '8px' }}>{t('col_length')}</th>
+                  <th scope="col" style={{ padding: '8px' }}>{t('col_vdrop')}</th>
                 </tr>
               </thead>
               <tbody>
                 {pias.map((pia) => {
-                  const data = circuitData[pia.id] || { label: '', usage: '', power: '', voltage: '230', section: '1.5', tube: '16' };
+                  const data = circuitData[pia.id] || { label: '', usage: '', power: '', voltage: '230', section: '1.5', tube: '16', length: '15', vdropPercent: null };
+                  const vdropWarn = data.vdropPercent !== null && data.vdropPercent > 3.0;
                   return (
                     <tr key={pia.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)', background: data.autoSuggested ? 'rgba(234, 179, 8, 0.06)' : 'transparent' }}>
                       <td style={{ padding: '6px', fontWeight: 'bold', color: '#c084fc' }}>{data.label}</td>
@@ -226,43 +510,43 @@ export default function BoardVisualizer({ parsedNodes }) {
                         )}
                       </td>
                       <td style={{ padding: '6px' }}>
-                        <input 
-                          type="text" 
-                          value={data.usage} 
+                        <input
+                          type="text"
+                          value={data.usage}
                           onChange={(e) => handleCellChange(pia.id, 'usage', e.target.value)}
-                          style={{ background: '#191722', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', padding: '4px 8px', borderRadius: '4px', width: '100%' }}
+                          style={{ ...COMPACT_INPUT_STYLE, width: '100%' }}
                         />
                       </td>
                       <td style={{ padding: '6px' }}>
-                        <input 
-                          type="number" 
-                          value={data.power} 
+                        <input
+                          type="number"
+                          value={data.power}
                           onChange={(e) => handleCellChange(pia.id, 'power', e.target.value)}
-                          style={{ background: '#191722', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', padding: '4px 8px', borderRadius: '4px', width: '90px' }}
+                          style={{ ...COMPACT_INPUT_STYLE, width: '90px' }}
                         />
                       </td>
                       <td style={{ padding: '6px' }}>
-                        <input 
-                          type="text" 
-                          value={data.voltage} 
+                        <input
+                          type="text"
+                          value={data.voltage}
                           onChange={(e) => handleCellChange(pia.id, 'voltage', e.target.value)}
-                          style={{ background: '#191722', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', padding: '4px 8px', borderRadius: '4px', width: '60px' }}
+                          style={{ ...COMPACT_INPUT_STYLE, width: '60px' }}
                         />
                       </td>
                       <td style={{ padding: '6px' }}>
-                        <input 
-                          type="text" 
-                          value={data.section} 
+                        <input
+                          type="text"
+                          value={data.section}
                           onChange={(e) => handleCellChange(pia.id, 'section', e.target.value)}
-                          style={{ background: '#191722', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', padding: '4px 8px', borderRadius: '4px', width: '70px' }}
+                          style={{ ...COMPACT_INPUT_STYLE, width: '70px' }}
                         />
                       </td>
                       <td style={{ padding: '6px' }}>
-                        <input 
-                          type="text" 
-                          value={data.tube} 
+                        <input
+                          type="text"
+                          value={data.tube}
                           onChange={(e) => handleCellChange(pia.id, 'tube', e.target.value)}
-                          style={{ background: '#191722', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', padding: '4px 8px', borderRadius: '4px', width: '70px' }}
+                          style={{ ...COMPACT_INPUT_STYLE, width: '70px' }}
                         />
                       </td>
                       <td style={{ padding: '6px' }}>
@@ -272,8 +556,16 @@ export default function BoardVisualizer({ parsedNodes }) {
                           aria-label={`${t('col_length')} ${data.label}`}
                           value={data.length}
                           onChange={(e) => handleCellChange(pia.id, 'length', e.target.value)}
-                          style={{ background: '#191722', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', padding: '4px 8px', borderRadius: '4px', width: '70px' }}
+                          style={{ ...COMPACT_INPUT_STYLE, width: '70px' }}
                         />
+                      </td>
+                      <td style={{ padding: '6px', whiteSpace: 'nowrap' }}>
+                        <span
+                          data-testid="circuit-vdrop"
+                          className={`vdrop-badge ${vdropWarn ? 'warn' : 'ok'}`}
+                        >
+                          {data.vdropPercent !== null ? `${data.vdropPercent.toFixed(2)}%${vdropWarn ? ' !' : ''}` : '—'}
+                        </span>
                       </td>
                     </tr>
                   );
@@ -284,19 +576,13 @@ export default function BoardVisualizer({ parsedNodes }) {
 
           {/* 5. Crisp, High-Contrast SVG Drawing (Black/White for submission) */}
           <div style={{ background: '#ffffff', padding: '16px', borderRadius: '8px', boxShadow: 'inset 0 0 10px rgba(0,0,0,0.1)' }}>
-            {/* react-zoom-pan-pinch multiplies `step` by the wheel event's raw deltaY
-                (smooth mode, on by default) -- a single mouse-wheel notch reports
-                deltaY around 100 in Chrome/Windows, so step=0.002 yields roughly a
-                0.2 scale-unit change per notch instead of jumping several full
-                scale units (verified live: step=0.03 jumped from scale 1 to 4 in
-                one notch). */}
             <TransformWrapper minScale={0.25} maxScale={8} initialScale={1} centerOnInit wheel={{ step: 0.002 }} doubleClick={{ mode: 'reset' }}>
               {({ zoomIn, zoomOut, resetTransform }) => (
                 <>
                   <div className="diagram-zoom-controls" style={{ display: 'flex', gap: '8px', marginBottom: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <button className="macro-btn" onClick={() => zoomIn()}>＋ {t('zoom_in')}</button>
-                    <button className="macro-btn" onClick={() => zoomOut()}>－ {t('zoom_out')}</button>
-                    <button className="macro-btn" onClick={() => resetTransform()}>⟲ {t('zoom_reset')}</button>
+                    <button type="button" className="macro-btn" onClick={() => zoomIn()}>＋ {t('zoom_in')}</button>
+                    <button type="button" className="macro-btn" onClick={() => zoomOut()}>－ {t('zoom_out')}</button>
+                    <button type="button" className="macro-btn" onClick={() => resetTransform()}>⟲ {t('zoom_reset')}</button>
                     <span style={{ fontSize: '0.75rem', color: '#6b7280' }}>{t('zoom_hint')}</span>
                   </div>
                   <TransformComponent wrapperStyle={{ width: '100%', height: '72vh', cursor: 'grab', background: '#ffffff', borderRadius: '6px', border: '1px solid rgba(0,0,0,0.08)' }}>
@@ -313,36 +599,45 @@ export default function BoardVisualizer({ parsedNodes }) {
               {/* White background card block */}
               <rect width="100%" height="100%" fill="#ffffff" />
 
-              {/* 5A. MAIN INCOMING HEAD (LGA / DI) */}
+              {/* 5A. MAIN INCOMING HEAD (CGP / kWh / D.I.) */}
               <g stroke="#000000" strokeWidth="2" fill="none">
-                {/* Feeder circle origin */}
-                <circle cx={400} cy={30} r={4} fill="#000000" />
-                <line x1={400} y1={30} x2={400} y2={90} />
+                <circle cx={400} cy={24} r={4} fill="#000000" />
+                <line x1={400} y1={24} x2={400} y2={90} />
               </g>
-              {drawConductorSlashes(400, 50)}
-              <text x={415} y={45} fontSize="11" fontWeight="bold" fill="#000000">{dStrings.diPrefix} ({conductorSpec}) mm² Cu</text>
-              <text x={415} y={60} fontSize="11" fill="#000000">{mainFeedData.cableType}</text>
-              <text x={415} y={75} fontSize="11" fill="#000000">{dStrings.conduitPrefix}{mainFeedData.conduitDiameter}mm</text>
+              {drawConductorSlashes(400, 48)}
+              <text x={385} y={24} fontSize="10" fontWeight="bold" textAnchor="end" fill="#000000">
+                CGP {mainFeedData.cgpFuse || '63A'} · kWh
+              </text>
+              <text x={415} y={40} fontSize="11" fontWeight="bold" fill="#000000">
+                {dStrings.diPrefix} ({conductorSpec}) mm² {mainFeedData.material}
+              </text>
+              <text x={415} y={55} fontSize="11" fill="#000000">
+                {mainFeedData.cableType} · L={mainFeedData.lengthMeters || '15'}m
+              </text>
+              <text x={415} y={70} fontSize="11" fill="#000000">
+                {dStrings.conduitPrefix}{mainFeedData.conduitDiameter}mm ({installationMethod})
+              </text>
 
               {/* IGA SWITCH */}
               <g stroke="#000000" strokeWidth="2" fill="none">
-                {/* Arm and terminals */}
                 <circle cx={400} cy={90} r={3} fill="#000000" />
                 <circle cx={400} cy={130} r={3} />
                 <line x1={400} y1={90} x2={385} y2={125} />
-                
-                {/* Thermal-magnetic cross/release flags */}
                 <line x1={394} y1={110} x2={388} y2={116} />
                 <line x1={388} y1={110} x2={394} y2={116} />
                 <rect x={377} y={105} width={6} height={6} />
                 <line x1={383} y1={108} x2={388} y2={108} strokeDasharray="2 2" />
-                
                 <line x1={400} y1={130} x2={400} y2={180} />
               </g>
               <text x={415} y={105} fontSize="11" fontWeight="bold" fill="#000000">{dStrings.igaLabel}</text>
-              <text x={415} y={120} fontSize="11" fill="#000000">{iga.rating || '40A'} / {iga.poles || '2P'}</text>
+              <text x={415} y={120} fontSize="11" fill="#000000">
+                {iga.rating || '40A'} / {iga.poles || (supplyPhase === 'three' ? '4P' : '2P')}
+              </text>
+              <text x={415} y={133} fontSize="9.5" fill="#000000">
+                {igaCurve} · {igaBreakingKa}
+              </text>
 
-              {/* SPD (Overvoltage Protector) */}
+              {/* SPD (Overvoltage Protector) + Earthing */}
               {spd && (
                 <>
                   <g stroke="#000000" strokeWidth="2" fill="none">
@@ -352,8 +647,13 @@ export default function BoardVisualizer({ parsedNodes }) {
                     <line x1={515} y1={170} x2={515} y2={190} />
                   </g>
                   {drawGroundSymbol(515, 190)}
-                  <text x={540} y={158} fontSize="10" fill="#000000">{dStrings.spdLine1}</text>
-                  <text x={540} y={170} fontSize="10" fill="#000000">{dStrings.spdLine2}</text>
+                  <text x={540} y={156} fontSize="10" fill="#000000">{dStrings.spdLine1}</text>
+                  <text x={540} y={168} fontSize="10" fill="#000000">
+                    {spd.subtype ? `${dStrings.spdLine2} · ${spd.subtype}` : dStrings.spdLine2}
+                  </text>
+                  <text x={540} y={205} fontSize="9.5" fill="#000000">
+                    {mainFeedData.earthingSystem}{mainFeedData.earthResistance ? ` ${mainFeedData.earthResistance}Ω` : ''} · PE {mainFeedData.peSpec}
+                  </text>
                 </>
               )}
 
@@ -370,7 +670,6 @@ export default function BoardVisualizer({ parsedNodes }) {
                   const endX = tableXStart + (piaIdx + groupPiaCount - 1) * colWidth;
                   const rcdX = (startX + endX) / 2;
 
-                  // Move running offset
                   piaIdx += groupPiaCount;
 
                   const isSi = group.rcd.type?.toUpperCase() === 'RCD_SI' || group.rcd.class === 'RCD_SI';
@@ -379,82 +678,74 @@ export default function BoardVisualizer({ parsedNodes }) {
                     : (isSi ? dStrings.rcdSiLabel : dStrings.rcdLabel);
                   const sens = group.rcd.sensitivity || '30mA';
                   const rating = group.rcd.rating || '40A';
-                  const rcdDetail = rating.includes(sens) ? rating : `${rating} / ${sens}`;
+                  const baseDetail = rating.includes(sens) ? rating : `${rating} / ${sens}`;
+                  const extraTags = [group.rcd.rcdType, group.rcd.selective ? 'S' : ''].filter(Boolean).join(' ');
+                  const rcdDetail = extraTags ? `${baseDetail} (${extraTags})` : baseDetail;
 
                   return (
                     <g key={groupIdx}>
-                      {/* Drop from main busbar */}
                       <line x1={rcdX} y1={180} x2={rcdX} y2={220} stroke="#000000" strokeWidth="2" />
 
-                      {/* RCD Switch Symbol */}
                       <g stroke="#000000" strokeWidth="2" fill="none">
                         <circle cx={rcdX} cy={220} r={3} fill="#000000" />
                         <circle cx={rcdX} cy={260} r={3} />
                         <line x1={rcdX} y1={220} x2={rcdX - 15} y2={255} />
-                        
-                        {/* Summation current transformer loop (standard RCD mark) */}
                         <ellipse cx={rcdX} cy={240} rx={12} ry={6} />
                         <path d={`M ${rcdX - 12} 240 C ${rcdX - 25} 240, ${rcdX - 25} 220, ${rcdX - 15} 225`} />
                         <rect x={rcdX - 27} y={218} width={6} height={6} />
-                        
                         <line x1={rcdX} y1={260} x2={rcdX} y2={290} />
                       </g>
                       <text x={rcdX + 15} y={232} fontSize="11" fontWeight="bold" fill="#000000">{rcdLabel}</text>
                       <text x={rcdX + 15} y={247} fontSize="11" fill="#000000">{rcdDetail}</text>
 
-                      {/* Sub-busbar */}
                       <line x1={startX} y1={290} x2={endX} y2={290} stroke="#000000" strokeWidth="4" />
 
-                      {/* Render individual branch circuits under sub-busbar */}
-                      {group.children.map((pia, localIdx) => {
+                      {group.children.map((pia) => {
                         const globalIdx = pias.indexOf(pia);
                         const cX = tableXStart + globalIdx * colWidth;
-                        const data = circuitData[pia.id] || { label: '', usage: '', power: '', section: '1.5', tube: '16' };
+                        const data = circuitData[pia.id] || { label: '', usage: '', power: '', voltage: '230', section: '1.5', tube: '16', length: '15' };
+                        const polesCount = /^[34]P/.test(pia.poles || '') ? 4 : 2;
+                        const piaDisplayRating = pia.curve && pia.rating && !pia.rating.startsWith(pia.curve)
+                          ? `${pia.curve}${pia.rating}`
+                          : (pia.rating || '16A');
 
                         return (
                           <g key={pia.id}>
-                            {/* Line from sub-busbar */}
                             <line x1={cX} y1={290} x2={cX} y2={320} stroke="#000000" strokeWidth="2" />
 
-                            {/* PIA Switch Symbol */}
                             <g stroke="#000000" strokeWidth="2" fill="none">
                               <circle cx={cX} cy={320} r={3} fill="#000000" />
                               <circle cx={cX} cy={360} r={3} />
                               <line x1={cX} y1={320} x2={cX - 15} y2={355} />
-                              
-                              {/* Thermal release box & cross flags */}
                               <line x1={cX - 11} y1={340} x2={cX - 5} y2={346} />
                               <line x1={cX - 5} y1={340} x2={cX - 11} y2={346} />
                               <rect x={cX - 23} y={335} width={6} height={6} />
                               <line x1={cX - 17} y1={338} x2={cX - 11} y2={338} strokeDasharray="2 2" />
-
                               <line x1={cX} y1={360} x2={cX} y2={600} />
                             </g>
                             {drawConductorSlashes(cX, 420)}
                             <text x={cX + 12} y={332} fontSize="11" fontWeight="bold" fill="#000000">{dStrings.piaLabel}</text>
-                            <text x={cX + 12} y={347} fontSize="11" fill="#000000">{pia.rating || '16A'}</text>
+                            <text x={cX + 12} y={347} fontSize="11" fill="#000000">{piaDisplayRating}</text>
 
-                            {/* Conductor properties vertical text */}
-                            <text 
-                              x={cX - 8} 
-                              y={540} 
-                              transform={`rotate(-90, ${cX - 8}, 540)`} 
-                              fontSize="9.5" 
+                            <text
+                              x={cX - 8}
+                              y={540}
+                              transform={`rotate(-90, ${cX - 8}, 540)`}
+                              fontSize="9.5"
                               fill="#000000"
                             >
-                              {`(2x${data.section || '?'})+${dStrings.earthConductor}x${data.section || '?'}mm²Cu`}
+                              {`(${polesCount}x${data.section || '?'})+${dStrings.earthConductor}x${data.section || '?'}mm²${mainFeedData.material}`}
                             </text>
-                            <text 
-                              x={cX + 16} 
-                              y={540} 
-                              transform={`rotate(-90, ${cX + 16}, 540)`} 
-                              fontSize="9.5" 
+                            <text
+                              x={cX + 16}
+                              y={540}
+                              transform={`rotate(-90, ${cX + 16}, 540)`}
+                              fontSize="9.5"
                               fill="#000000"
                             >
                               {`${dStrings.conduitPrefix}Ø${data.tube || '?'}mm`}
                             </text>
 
-                            {/* Arrow at feeder termination */}
                             <path d={`M ${cX - 4} 592 L ${cX} 600 L ${cX + 4} 592 Z`} fill="#000000" />
                           </g>
                         );
@@ -464,7 +755,7 @@ export default function BoardVisualizer({ parsedNodes }) {
                 });
               })()}
 
-              {/* 5D. CHARACTERISTICS DATA TABLE (CAJETÍN) */}
+              {/* 5D. CHARACTERISTICS DATA TABLE */}
               {(() => {
                 const tableY = 600;
                 const rowH = 30;
@@ -473,55 +764,50 @@ export default function BoardVisualizer({ parsedNodes }) {
 
                 return (
                   <g stroke="#000000" strokeWidth="1.5">
-                    {/* Horizontal lines */}
                     {rowTitles.map((_, rIdx) => (
-                      <line 
-                        key={rIdx} 
-                        x1={10} 
-                        y1={tableY + rIdx * rowH} 
-                        x2={svgWidth - 10} 
-                        y2={tableY + rIdx * rowH} 
+                      <line
+                        key={rIdx}
+                        x1={10}
+                        y1={tableY + rIdx * rowH}
+                        x2={svgWidth - 10}
+                        y2={tableY + rIdx * rowH}
                       />
                     ))}
-                    {/* Bottom boundary line */}
-                    <line 
-                      x1={10} 
-                      y1={tableY + rowTitles.length * rowH} 
-                      x2={svgWidth - 10} 
-                      y2={tableY + rowTitles.length * rowH} 
+                    <line
+                      x1={10}
+                      y1={tableY + rowTitles.length * rowH}
+                      x2={svgWidth - 10}
+                      y2={tableY + rowTitles.length * rowH}
                     />
 
-                    {/* Vertical grid lines */}
                     <line x1={10} y1={tableY} x2={10} y2={tableY + rowTitles.length * rowH} />
                     <line x1={labelW} y1={tableY} x2={labelW} y2={tableY + rowTitles.length * rowH} />
-                    
+
                     {pias.map((_, pIdx) => {
                       const x = labelW + pIdx * colWidth;
                       return (
-                        <line 
-                          key={pIdx} 
-                          x1={x} 
-                          y1={tableY} 
-                          x2={x} 
-                          y2={tableY + rowTitles.length * rowH} 
+                        <line
+                          key={pIdx}
+                          x1={x}
+                          y1={tableY}
+                          x2={x}
+                          y2={tableY + rowTitles.length * rowH}
                         />
                       );
                     })}
-                    {/* Right boundary line */}
-                    <line 
-                      x1={svgWidth - 10} 
-                      y1={tableY} 
-                      x2={svgWidth - 10} 
-                      y2={tableY + rowTitles.length * rowH} 
+                    <line
+                      x1={svgWidth - 10}
+                      y1={tableY}
+                      x2={svgWidth - 10}
+                      y2={tableY + rowTitles.length * rowH}
                     />
 
-                    {/* Table row headers */}
                     {rowTitles.map((title, rIdx) => (
-                      <text 
-                        key={rIdx} 
-                        x={20} 
-                        y={tableY + rIdx * rowH + 20} 
-                        fontSize="10" 
+                      <text
+                        key={rIdx}
+                        x={20}
+                        y={tableY + rIdx * rowH + 20}
+                        fontSize="10"
                         fontWeight="bold"
                         fill="#000000"
                         stroke="none"
@@ -530,26 +816,19 @@ export default function BoardVisualizer({ parsedNodes }) {
                       </text>
                     ))}
 
-                    {/* Table dynamic cell values */}
                     {pias.map((pia, pIdx) => {
-                      const data = circuitData[pia.id] || { label: '', usage: '', power: '', voltage: '230', section: '1.5', tube: '16' };
+                      const data = circuitData[pia.id] || { label: '', usage: '', power: '', voltage: '230', section: '1.5', tube: '16', length: '15' };
                       const colX = labelW + pIdx * colWidth + colWidth / 2;
 
                       return (
                         <g key={pia.id} stroke="none" fill="#000000" fontSize="10" textAnchor="middle">
-                          {/* Row 1: Usage label (truncated if long) */}
                           <text x={colX} y={tableY + 0 * rowH + 20}>
                             {data.usage.length > 24 ? data.usage.substring(0, 22) + '..' : data.usage}
                           </text>
-                          {/* Row 2: Power */}
                           <text x={colX} y={tableY + 1 * rowH + 20}>{data.power || '?'} W</text>
-                          {/* Row 3: Voltage */}
                           <text x={colX} y={tableY + 2 * rowH + 20}>{data.voltage} V</text>
-                          {/* Row 4: Section */}
                           <text x={colX} y={tableY + 3 * rowH + 20}>{data.section || '?'} mm²</text>
-                          {/* Row 5: Tube */}
                           <text x={colX} y={tableY + 4 * rowH + 20}>Ø{data.tube || '?'} mm</text>
-                          {/* Row 6: Length */}
                           <text x={colX} y={tableY + 5 * rowH + 20}>{data.length || '?'} m</text>
                         </g>
                       );
@@ -557,6 +836,93 @@ export default function BoardVisualizer({ parsedNodes }) {
                   </g>
                 );
               })()}
+
+              {/* 5E. EMBEDDED SYMBOL LEGEND (Bottom-Left, y = 795..920) */}
+              {showLegend && (
+                <g data-testid="svg-legend">
+                  <rect x={10} y={795} width={410} height={125} fill="#ffffff" stroke="#000000" strokeWidth="1.5" />
+                  <line x1={10} y1={817} x2={420} y2={817} stroke="#000000" strokeWidth="1" />
+                  <text x={20} y={810} fontSize="10" fontWeight="bold" fill="#000000">{dStrings.legendTitle}</text>
+
+                  {/* Col 1 */}
+                  <rect x={22} y={828} width={14} height={14} fill="none" stroke="#000000" strokeWidth="1.2" />
+                  <line x1={22} y1={842} x2={36} y2={828} stroke="#000000" strokeWidth="1.2" />
+                  <text x={44} y={839} fontSize="9" fill="#000000">{dStrings.legendIga}</text>
+
+                  <ellipse cx={29} cy={860} rx={8} ry={4} fill="none" stroke="#000000" strokeWidth="1.2" />
+                  <line x1={22} y1={864} x2={36} y2={854} stroke="#000000" strokeWidth="1.2" />
+                  <text x={44} y={863} fontSize="9" fill="#000000">{dStrings.legendRcd}</text>
+
+                  <line x1={22} y1={886} x2={36} y2={880} stroke="#000000" strokeWidth="1.2" />
+                  <rect x={20} y={881} width={5} height={5} fill="none" stroke="#000000" strokeWidth="1" />
+                  <text x={44} y={888} fontSize="9" fill="#000000">{dStrings.legendPia}</text>
+
+                  {/* Col 2 */}
+                  <rect x={230} y={828} width={14} height={14} fill="none" stroke="#000000" strokeWidth="1.2" />
+                  <line x1={230} y1={842} x2={244} y2={828} stroke="#000000" strokeWidth="1.2" />
+                  <text x={252} y={839} fontSize="9" fill="#000000">{dStrings.legendSpd}</text>
+
+                  <line x1={237} y1={852} x2={237} y2={860} stroke="#000000" strokeWidth="1.2" />
+                  <line x1={229} y1={860} x2={245} y2={860} stroke="#000000" strokeWidth="1.2" />
+                  <line x1={232} y1={863} x2={242} y2={863} stroke="#000000" strokeWidth="1.2" />
+                  <text x={252} y={863} fontSize="9" fill="#000000">{dStrings.legendGround}</text>
+
+                  <line x1={229} y1={884} x2={245} y2={884} stroke="#000000" strokeWidth="1.2" />
+                  <line x1={233} y1={880} x2={239} y2={888} stroke="#000000" strokeWidth="1.2" />
+                  <text x={252} y={888} fontSize="9" fill="#000000">{dStrings.legendLine}</text>
+
+                  <text x={20} y={910} fontSize="8.5" fill="#4b5563">
+                    {dStrings.tbGround}: {mainFeedData.earthingSystem} · PE {mainFeedData.peSpec}
+                  </text>
+                </g>
+              )}
+
+              {/* 5F. EMBEDDED CAJETÍN / TITLE BLOCK (Bottom-Right, y = 795..920) */}
+              {showTitleBlock && (
+                <g data-testid="svg-title-block">
+                  <rect x={titleBlockX} y={795} width={titleBlockW} height={125} fill="#ffffff" stroke="#000000" strokeWidth="1.5" />
+                  <line x1={titleBlockX} y1={817} x2={titleBlockX + titleBlockW} y2={817} stroke="#000000" strokeWidth="1" />
+                  <line x1={titleBlockX} y1={842} x2={titleBlockX + titleBlockW} y2={842} stroke="#000000" strokeWidth="1" />
+                  <line x1={titleBlockX} y1={867} x2={titleBlockX + titleBlockW} y2={867} stroke="#000000" strokeWidth="1" />
+                  <line x1={titleBlockX} y1={892} x2={titleBlockX + titleBlockW} y2={892} stroke="#000000" strokeWidth="1" />
+                  <line x1={titleBlockX + titleBlockW * 0.56} y1={817} x2={titleBlockX + titleBlockW * 0.56} y2={920} stroke="#000000" strokeWidth="1" />
+
+                  <text x={titleBlockX + 10} y={810} fontSize="10.5" fontWeight="bold" fill="#000000">
+                    {dStrings.titleBlockTitle} · {supplyPhase === 'three' ? dStrings.tbThreePhase : dStrings.tbSinglePhase} · {mainFeedData.earthingSystem}
+                  </text>
+                  <text x={titleBlockX + titleBlockW - 10} y={810} fontSize="9.5" fontWeight="bold" textAnchor="end" fill="#000000">
+                    {dStrings.tbMaxPower}: {diSummary.maxPowerKw !== null ? `${diSummary.maxPowerKw.toFixed(2)} kW` : '—'}
+                  </text>
+
+                  <text x={titleBlockX + 10} y={833} fontSize="9" fill="#000000">
+                    {dStrings.tbHolder}: {titleBlockData.holder || '—'}
+                  </text>
+                  <text x={titleBlockX + titleBlockW * 0.56 + 10} y={833} fontSize="9" fill="#000000">
+                    {dStrings.tbCups}: {titleBlockData.cups || '—'}
+                  </text>
+
+                  <text x={titleBlockX + 10} y={858} fontSize="9" fill="#000000">
+                    {dStrings.tbAddress}: {(titleBlockData.address || '—').slice(0, 34)}
+                  </text>
+                  <text x={titleBlockX + titleBlockW * 0.56 + 10} y={858} fontSize="9" fill="#000000">
+                    {dStrings.tbRegion}: {selectedRegion || '—'}
+                  </text>
+
+                  <text x={titleBlockX + 10} y={883} fontSize="9" fill="#000000">
+                    {dStrings.tbInstaller}: {installerName || '—'}
+                  </text>
+                  <text x={titleBlockX + titleBlockW * 0.56 + 10} y={883} fontSize="9" fill="#000000">
+                    {dStrings.tbReg}: {installerReg || '—'}
+                  </text>
+
+                  <text x={titleBlockX + 10} y={910} fontSize="9" fill="#000000">
+                    {dStrings.tbDate}: {titleBlockData.date || '—'}
+                  </text>
+                  <text x={titleBlockX + titleBlockW - 10} y={910} fontSize="8.5" fontWeight="bold" textAnchor="end" fill="#4b5563">
+                    panelsafe.cv
+                  </text>
+                </g>
+              )}
             </svg>
                   </TransformComponent>
                 </>
@@ -568,4 +934,3 @@ export default function BoardVisualizer({ parsedNodes }) {
     </div>
   );
 }
-

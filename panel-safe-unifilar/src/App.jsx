@@ -29,13 +29,34 @@ function App() {
   // selectedRegion holds the current Comunidad Autónoma select value.
   const [selectedRegion, setSelectedRegion] = useState('Comunidad Valenciana');
 
-  // metadataValues holds a key-value dictionary of region-specific fields.
-  const [metadataValues, setMetadataValues] = useState({
-    reg_number: 'CV-R-87421',
-    installer_company: 'ElectroMarjal S.L.',
-    icc: '6 kA',
-    voltage_drop: '1.5%'
+  // Public /unifilar/ starts with blank installer/registration fields; only
+  // ?partner=electromarjal pre-fills ElectroMarjal's verified license details.
+  const [metadataValues, setMetadataValues] = useState(() => {
+    const partner = new URLSearchParams(window.location.search).get('partner');
+    if (partner === 'electromarjal') {
+      return {
+        reg_number: '10-B-D00-12059653',
+        installer_company: 'Marjal Instalaciones Eléctricas',
+        icc: '6 kA',
+        voltage_drop: '1.5%',
+      };
+    }
+    return {
+      reg_number: '',
+      installer_company: '',
+      icc: '6 kA',
+      voltage_drop: '1.5%',
+    };
   });
+
+  const [titleBlockData, setTitleBlockData] = useState(() => ({
+    holder: '',
+    address: '',
+    cups: '',
+    date: new Date().toISOString().slice(0, 10),
+    showTitleBlock: true,
+    showLegend: true,
+  }));
 
   // 2. DATA FLOW & COMPUTED STATE (REAL-TIME PARSING)
   // useMemo runs the parsing logic whenever textCode changes.
@@ -59,6 +80,13 @@ function App() {
 
   const handleMetadataChange = (key, value) => {
     setMetadataValues((prev) => ({
+      ...prev,
+      [key]: value
+    }));
+  };
+
+  const handleTitleBlockChange = (key, value) => {
+    setTitleBlockData((prev) => ({
       ...prev,
       [key]: value
     }));
@@ -121,6 +149,73 @@ function App() {
               metadataValues={metadataValues}
               onMetadataChange={handleMetadataChange}
             />
+
+            <div className="title-block-fields">
+              <h4 className="metadata-title">{t('title_block_section')}</h4>
+              <div className="fields-grid">
+                <div className="form-group">
+                  <label htmlFor="tb-holder" className="form-label">{t('tb_holder_label')}:</label>
+                  <input
+                    id="tb-holder"
+                    type="text"
+                    value={titleBlockData.holder}
+                    placeholder={t('tb_holder_placeholder')}
+                    onChange={(e) => handleTitleBlockChange('holder', e.target.value)}
+                    className="metadata-input"
+                  />
+                </div>
+                <div className="form-group">
+                  <label htmlFor="tb-address" className="form-label">{t('tb_address_label')}:</label>
+                  <input
+                    id="tb-address"
+                    type="text"
+                    value={titleBlockData.address}
+                    placeholder={t('tb_address_placeholder')}
+                    onChange={(e) => handleTitleBlockChange('address', e.target.value)}
+                    className="metadata-input"
+                  />
+                </div>
+                <div className="form-group">
+                  <label htmlFor="tb-cups" className="form-label">{t('tb_cups_label')}:</label>
+                  <input
+                    id="tb-cups"
+                    type="text"
+                    value={titleBlockData.cups}
+                    placeholder="ES0021000000000000AA"
+                    onChange={(e) => handleTitleBlockChange('cups', e.target.value)}
+                    className="metadata-input"
+                  />
+                </div>
+                <div className="form-group">
+                  <label htmlFor="tb-date" className="form-label">{t('tb_date_label')}:</label>
+                  <input
+                    id="tb-date"
+                    type="date"
+                    value={titleBlockData.date}
+                    onChange={(e) => handleTitleBlockChange('date', e.target.value)}
+                    className="metadata-input"
+                  />
+                </div>
+              </div>
+              <div className="title-block-toggles">
+                <label className="checkbox-inline">
+                  <input
+                    type="checkbox"
+                    checked={titleBlockData.showTitleBlock}
+                    onChange={(e) => handleTitleBlockChange('showTitleBlock', e.target.checked)}
+                  />
+                  <span>{t('show_title_block')}</span>
+                </label>
+                <label className="checkbox-inline">
+                  <input
+                    type="checkbox"
+                    checked={titleBlockData.showLegend}
+                    onChange={(e) => handleTitleBlockChange('showLegend', e.target.checked)}
+                  />
+                  <span>{t('show_legend')}</span>
+                </label>
+              </div>
+            </div>
           </div>
 
           <div className="panel-card editor-card-wrapper">
@@ -134,7 +229,12 @@ function App() {
         {/* Right Output Panel: Visualized Schematic Canvas */}
         <section className="visual-canvas-panel">
           <div className="panel-card visualizer-card">
-            <BoardVisualizer parsedNodes={parsedNodes} />
+            <BoardVisualizer
+              parsedNodes={parsedNodes}
+              selectedRegion={selectedRegion}
+              metadataValues={metadataValues}
+              titleBlockData={titleBlockData}
+            />
             
             {/* Live Compliance & Metadata Overlay */}
             {selectedRegion && (
