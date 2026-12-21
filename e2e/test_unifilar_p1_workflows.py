@@ -28,12 +28,12 @@ def test_starter_templates_populate_circuits_and_solar_pv_under_10kw(page, unifi
     open_unifilar_p1(page, unifilar_url)
 
     expected_presets = [
-        ("vivienda_basica", 6),
+        ("vivienda_basica", 5),
         ("vivienda_elevada", 8),
-        ("vivienda_fv", 10),
+        ("vivienda_fv", 8),
         ("vivienda_ve", 8),
         ("local_comercial", 7),
-        ("trifasica_industrial", 9),
+        ("trifasica_industrial", 8),
     ]
 
     for tpl_id, expected_count in expected_presets:
@@ -45,7 +45,7 @@ def test_starter_templates_populate_circuits_and_solar_pv_under_10kw(page, unifi
 
     # Verify Vivienda + FV (<10 kW) solar branch & bidirectional meter (RD 244/2019)
     page.locator("[data-testid='template-vivienda_fv']").click()
-    expect(page.locator("table tbody tr")).to_have_count(10)
+    expect(page.locator("table tbody tr")).to_have_count(8)
 
     fv_branch = page.locator("[data-testid='svg-fv-branch']")
     expect(fv_branch).to_be_visible()
@@ -105,23 +105,31 @@ def test_no_syntax_circuit_controls_add_move_split_delete(page, unifilar_url):  
     expect(rows).to_have_count(4)
     expect(rows.nth(3).locator("input").first).to_have_value("Electrodoméstico multifunción")
 
+    # Edit row 0 (C1) values before moving to verify typed values persist
+    rows.nth(0).locator("input").nth(0).fill("Salón LED")
+    rows.nth(0).locator("input").nth(1).fill("1800")
+
     # Move row 0 (C1) to position 3 (index 2)
     page.locator("[data-testid='move-circuit-0']").select_option("2")
     expect(rows.nth(0)).to_contain_text("C2")
     expect(rows.nth(1)).to_contain_text("C3")
     expect(rows.nth(2)).to_contain_text("C1")
+    expect(rows.nth(2).locator("input").nth(0)).to_have_value("Salón LED")
+    expect(rows.nth(2).locator("input").nth(1)).to_have_value("1800")
 
-    # Split row 0 (C2, length 20m -> two rows of 10m)
+    # Split row 0 (C2, length 20m -> two rows preserving 20m for voltage drop safety)
     page.locator("[data-testid='split-circuit-0']").click()
     expect(rows).to_have_count(5)
-    expect(rows.nth(0).locator("input").nth(5)).to_have_value("10")
-    expect(rows.nth(1).locator("input").nth(5)).to_have_value("10")
+    expect(rows.nth(0).locator("input").nth(5)).to_have_value("20")
+    expect(rows.nth(1).locator("input").nth(5)).to_have_value("20")
     expect(rows.nth(1)).to_contain_text("C2_Aux_2")
+    expect(rows.nth(3).locator("input").nth(0)).to_have_value("Salón LED")
 
     # Delete last row (EM1)
     page.locator("[data-testid='delete-circuit-4']").click()
     expect(rows).to_have_count(4)
     expect(rows.first.locator("input")).to_have_count(6)
+    expect(rows.nth(3).locator("input").nth(0)).to_have_value("Salón LED")
 
 
 def test_collapsible_mtd_schedule_export_and_single_page_print(page, unifilar_url):  # noqa: F811
@@ -131,8 +139,8 @@ def test_collapsible_mtd_schedule_export_and_single_page_print(page, unifilar_ur
     details = page.locator("[data-testid='mtd-schedule-details']")
     # Must be collapsed by default
     expect(details).not_to_have_attribute("open", "")
-    # While collapsed, only the 6 editable circuit rows exist in table tbody tr
-    expect(page.locator("table tbody tr")).to_have_count(6)
+    # While collapsed, only the 5 editable circuit rows exist in table tbody tr
+    expect(page.locator("table tbody tr")).to_have_count(5)
 
     # Expand MTD schedule
     page.locator("[data-testid='mtd-schedule-summary']").click()
@@ -144,7 +152,7 @@ def test_collapsible_mtd_schedule_export_and_single_page_print(page, unifilar_ur
     expect(mtd_table).to_contain_text("ID 1")
     expect(mtd_table).to_contain_text("ID 2")
 
-    # Download CSV with UTF-8 BOM
+    # Download CSV with UTF-8 BOM, semicolons for Spanish Excel, and RCD column
     with page.expect_download() as download_info:
         page.locator("[data-testid='mtd-download-csv-btn']").click()
     download = download_info.value
@@ -152,7 +160,9 @@ def test_collapsible_mtd_schedule_export_and_single_page_print(page, unifilar_ur
     raw_bytes = download.path().read_bytes()
     assert raw_bytes.startswith(b"\xef\xbb\xbf")
     csv_text = raw_bytes.decode("utf-8-sig")
-    assert "Circuito,Tipo,Potencia,Sección,Tubo,Longitud,IΔn,Uso" in csv_text
+    assert "Diferencial;Circuito;Tipo;Potencia;Sección;Tubo;Longitud;IΔn;Uso" in csv_text
+    assert "ID 1" in csv_text
+    assert "ID 2" in csv_text
     assert "Alumbrado" in csv_text
 
     # Copy TSV button triggers copied confirmation

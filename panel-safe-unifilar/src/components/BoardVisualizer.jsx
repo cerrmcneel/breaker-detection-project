@@ -9,7 +9,7 @@ import {
 } from '../utils/Exporter';
 import rebtDefaults from '../config/rebt_defaults.json';
 import { useLanguage } from '../i18n.jsx';
-import { groupCircuitsByRcd } from '../parser/diagramParser';
+import { groupCircuitsByRcd, parseUnifilarText } from '../parser/diagramParser';
 import {
   DEFAULT_DIAGRAM_LANG,
   DIAGRAM_LANGS,
@@ -29,6 +29,7 @@ import {
   deleteCircuit,
   moveCircuit,
   parseFvData,
+  remapManualValues,
   splitCircuit,
 } from '../utils/shorthandEditor';
 
@@ -40,6 +41,7 @@ const WARNING_KEY_MAP = {
   rcd_max_circuits: 'warn_rcd_max_circuits',
   iga_icc: 'warn_iga_icc',
   earth_touch_voltage: 'warn_earth_touch',
+  fv_over_10kw: 'warn_fv_over_10kw',
 };
 
 const COMPACT_INPUT_STYLE = {
@@ -170,6 +172,7 @@ export default function BoardVisualizer({
       label: circuitData[p.id]?.label || p.id,
       vdropPercent: circuitData[p.id]?.vdropPercent ?? null,
     })),
+    fvData,
   });
 
   const handleCellChange = (id, field, value) => {
@@ -180,6 +183,17 @@ export default function BoardVisualizer({
     setMainFeedData(prev => ({ ...prev, [field]: value }));
   };
 
+  const getOverridesByIndex = () => pias.map((p) => manualValues[p.id]);
+
+  const applyCircuitMutation = (nextCode, action) => {
+    const nextGroups = groupCircuitsByRcd(parseUnifilarText(nextCode)).filter((g) => g.children.length > 0);
+    const nextPias = nextGroups.flatMap((g) => g.children);
+    const oldIds = pias.map((p) => p.id);
+    const newIds = nextPias.map((p) => p.id);
+    setManualValues((prev) => remapManualValues(oldIds, newIds, prev, action));
+    onTextChange(nextCode);
+  };
+
   const handleAddCircuit = () => {
     if (!onTextChange) return;
     onTextChange(addCircuit(textCode, newCircuitType, rebtDefaults));
@@ -187,23 +201,24 @@ export default function BoardVisualizer({
 
   const handleMoveCircuit = (fromIdx, toIdx) => {
     if (!onTextChange || Number.isNaN(toIdx) || fromIdx === toIdx) return;
-    setManualValues({});
-    onTextChange(moveCircuit(textCode, fromIdx, toIdx));
+    const nextCode = moveCircuit(textCode, fromIdx, toIdx, getOverridesByIndex());
+    applyCircuitMutation(nextCode, { type: 'move', fromIndex: fromIdx, toIndex: toIdx });
   };
 
   const handleSplitCircuit = (idx, currentLength) => {
     if (!onTextChange) return;
-    setManualValues({});
-    onTextChange(splitCircuit(textCode, idx, currentLength));
+    const nextCode = splitCircuit(textCode, idx, currentLength, getOverridesByIndex());
+    applyCircuitMutation(nextCode, { type: 'split', index: idx });
   };
 
   const handleDeleteCircuit = (idx) => {
     if (!onTextChange) return;
-    setManualValues({});
-    onTextChange(deleteCircuit(textCode, idx));
+    const nextCode = deleteCircuit(textCode, idx, getOverridesByIndex());
+    applyCircuitMutation(nextCode, { type: 'delete', index: idx });
   };
 
   const mtdHeaders = [
+    t('mtd_col_rcd'),
     t('mtd_col_circuit'),
     t('mtd_col_type'),
     t('mtd_col_power'),
@@ -791,8 +806,9 @@ export default function BoardVisualizer({
                       const isSi = group.rcd.type?.toUpperCase() === 'RCD_SI' || group.rcd.class === 'RCD_SI';
                       const sens = group.rcd.sensitivity || '30mA';
                       const rcdRating = group.rcd.rating || '40A';
+                      const baseDetail = rcdRating.includes(sens) ? rcdRating : `${rcdRating} / ${sens}`;
                       const rcdTypeTag = [group.rcd.rcdType, group.rcd.selective ? 'S' : ''].filter(Boolean).join(' ');
-                      const groupHeader = `${dStrings.rcdShort} ${groupIdx + 1}${isSi ? ' SI' : ''} — ${rcdRating} / ${sens}${rcdTypeTag ? ` (${rcdTypeTag})` : ''}`;
+                      const groupHeader = `${dStrings.rcdShort} ${groupIdx + 1}${isSi ? ' SI' : ''} — ${baseDetail}${rcdTypeTag ? ` (${rcdTypeTag})` : ''}`;
 
                       return (
                         <React.Fragment key={`mtd-group-${groupIdx}`}>

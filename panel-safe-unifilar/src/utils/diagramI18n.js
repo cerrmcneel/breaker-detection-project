@@ -366,6 +366,12 @@ export function resolveCircuitSpecs(pia, idx, diagramLang, rebtConfig = {}, idx1
   if (pia.tube) {
     tube = pia.tube.replace(/^T|mm$/gi, '');
   }
+  if (pia.power) {
+    power = pia.power;
+  }
+  if (pia.voltage) {
+    voltage = pia.voltage;
+  }
 
   return {
     label,

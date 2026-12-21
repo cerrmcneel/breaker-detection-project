@@ -82,8 +82,10 @@ export function buildMtdScheduleRows(rcdGroups, circuitData, rcdShortLabel = 'ID
   (rcdGroups || []).forEach((group, groupIdx) => {
     const isSi = group.rcd?.type?.toUpperCase() === 'RCD_SI' || group.rcd?.class === 'RCD_SI';
     const sens = group.rcd?.sensitivity || '30mA';
-    const rcdType = group.rcd?.rcdType ? ` ${group.rcd.rcdType}` : '';
-    const rcdGroupName = `${rcdShortLabel} ${groupIdx + 1}${isSi ? ' SI' : ''}${rcdType} (${sens})`;
+    const rcdRating = group.rcd?.rating || '40A';
+    const baseDetail = rcdRating.includes(sens) ? rcdRating : `${rcdRating} / ${sens}`;
+    const rcdTypeTag = [group.rcd?.rcdType, group.rcd?.selective ? 'S' : ''].filter(Boolean).join(' ');
+    const rcdGroupName = `${rcdShortLabel} ${groupIdx + 1}${isSi ? ' SI' : ''} — ${baseDetail}${rcdTypeTag ? ` (${rcdTypeTag})` : ''}`;
 
     (group.children || []).forEach((pia) => {
       const data = circuitData[pia.id] || {};
@@ -119,6 +121,7 @@ function escapeCsvCell(value) {
 export function formatMtdScheduleTsv(rows, headers) {
   const headerLine = headers.join('\t');
   const dataLines = rows.map((r) => [
+    r.rcdGroup,
     r.circuit,
     r.type,
     r.power,
@@ -132,8 +135,9 @@ export function formatMtdScheduleTsv(rows, headers) {
 }
 
 export function formatMtdScheduleCsv(rows, headers) {
-  const headerLine = headers.map(escapeCsvCell).join(',');
+  const headerLine = headers.map(escapeCsvCell).join(';');
   const dataLines = rows.map((r) => [
+    r.rcdGroup,
     r.circuit,
     r.type,
     r.power,
@@ -142,8 +146,8 @@ export function formatMtdScheduleCsv(rows, headers) {
     r.length,
     r.idn,
     r.usage,
-  ].map(escapeCsvCell).join(','));
-  // UTF-8 BOM for direct Excel compatibility
+  ].map(escapeCsvCell).join(';'));
+  // UTF-8 BOM + semicolon delimiter for Spanish Excel compatibility
   return `\uFEFF${[headerLine, ...dataLines].join('\r\n')}`;
 }
 

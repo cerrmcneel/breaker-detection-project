@@ -1,13 +1,13 @@
 /**
  * One-click REBT starter templates ("Plantilla Base").
- * Residential solar PV templates strictly stay below 10 kW per ITC-BT-03 / RD 244/2019.
+ * Residential solar PV templates strictly stay below 10 kW per ITC-BT-04 / RD 244/2019.
  */
 
 export const STARTER_TEMPLATES = [
   {
     id: 'vivienda_basica',
     labelKey: 'tpl_vivienda_basica',
-    circuitCount: 6,
+    circuitCount: 5,
     code: [
       '// Plantilla Base: Vivienda Básica (REBT ITC-BT-25)',
       '[IGA:40A:2P] -> [SPD]',
@@ -18,7 +18,6 @@ export const STARTER_TEMPLATES = [
       '[RCD:40A:30mA:2P:A]',
       '[PIA:20A:4mm:T20:15m] -> C4',
       '[PIA:16A:2.5mm:T20:15m] -> C5',
-      '[PIA:25A:6mm:T25:15m] -> C9',
     ].join('\n'),
   },
   {
@@ -43,10 +42,10 @@ export const STARTER_TEMPLATES = [
   {
     id: 'vivienda_fv',
     labelKey: 'tpl_vivienda_fv',
-    circuitCount: 10,
+    circuitCount: 8,
     maxPvKw: 5,
     code: [
-      '// Plantilla Base: Vivienda + Autoconsumo FV (<10 kW, RD 244/2019 / ITC-BT-03)',
+      '// Plantilla Base: Vivienda + Autoconsumo FV (<10 kW, RD 244/2019 / ITC-BT-04)',
       '[IGA:40A:2P] -> [SPD]',
       '[FV:5kW:25A:2P] -> FV1',
       '[RCD:40A:30mA:2P:A]',
@@ -57,9 +56,7 @@ export const STARTER_TEMPLATES = [
       '[PIA:16A:2.5mm:T20:15m] -> C5',
       '[RCD:40A:30mA:2P:A:SI]',
       '[PIA:25A:6mm:T25:15m] -> C9',
-      '[PIA:25A:6mm:T25:15m] -> FV1',
       '[PIA:16A:2.5mm:T20:15m] -> FV2',
-      '[PIA:16A:2.5mm:T20:15m] -> Bidireccional',
       '[PIA:16A:2.5mm:T20:15m] -> FV3',
     ].join('\n'),
   },
@@ -103,10 +100,10 @@ export const STARTER_TEMPLATES = [
   {
     id: 'trifasica_industrial',
     labelKey: 'tpl_trifasica_industrial',
-    circuitCount: 9,
+    circuitCount: 8,
     maxPvKw: 8,
     code: [
-      '// Plantilla Base: Trifásica Industrial 400V (<10 kW FV)',
+      '// Plantilla Base: Trifásica Industrial 400V (<10 kW FV, ITC-BT-04)',
       '[IGA:63A:4P:10kA] -> [SPD:Combi]',
       '[FV:8kW:20A:4P] -> FV1',
       '[RCD:63A:30mA:4P:A]',
@@ -119,7 +116,6 @@ export const STARTER_TEMPLATES = [
       '[PIA:16A:2.5mm:T20:18m] -> C5',
       '[PIA:16A:3P+N:2.5mm:T20:22m] -> Tomacorriente',
       '[PIA:20A:3P+N:4mm:T25:25m] -> Compresor 2',
-      '[PIA:20A:3P+N:4mm:T25:20m] -> FV1',
     ].join('\n'),
   },
 ];

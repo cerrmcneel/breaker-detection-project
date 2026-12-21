@@ -16,7 +16,11 @@ const DEFAULT_FALLBACK_SPEC = {
 };
 
 const PIA_TOKEN_RE = /^\[(PIA|MCB)(?::[^\]]*)?\]$/i;
+const CABLE_TOKEN_RE = /^[\d.,]+(?:mm²?)$/i;
+const TUBE_TOKEN_RE = /^T\d+$/i;
 const LENGTH_TOKEN_RE = /^L?(\d+(?:[.,]\d+)?)m$/i;
+const POWER_TOKEN_RE = /^\d+(?:[.,]\d+)?W$/i;
+const VOLTAGE_TOKEN_RE = /^\d+V$/i;
 
 function normalizeCableToken(cable) {
   if (!cable) return '2.5mm';
@@ -32,11 +36,172 @@ function normalizeTubeToken(tube) {
   return num ? `T${num[0]}` : 'T20';
 }
 
-function formatHalfLength(rawLength) {
+function formatPreservedLength(rawLength) {
   const num = Number.parseFloat(String(rawLength ?? '15').replace(',', '.'));
   const base = Number.isFinite(num) && num > 0 ? num : 15;
-  const half = Math.max(1, Math.round((base / 2) * 10) / 10);
-  return String(half);
+  return String(Math.round(base * 10) / 10);
+}
+
+function parsePositiveDecimal(raw, unitSuffixRe = null) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  let cleaned = String(raw).trim().replace(',', '.');
+  if (unitSuffixRe) cleaned = cleaned.replace(unitSuffixRe, '').trim();
+  if (!/^\d+(?:\.\d+)?$/.test(cleaned)) return null;
+  const num = Number.parseFloat(cleaned);
+  return Number.isFinite(num) && num > 0 ? cleaned : null;
+}
+
+function parsePositiveInteger(raw, prefixRe = null, suffixRe = null) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  let cleaned = String(raw).trim();
+  if (prefixRe) cleaned = cleaned.replace(prefixRe, '').trim();
+  if (suffixRe) cleaned = cleaned.replace(suffixRe, '').trim();
+  if (!/^\d+$/.test(cleaned)) return null;
+  const num = Number.parseInt(cleaned, 10);
+  return Number.isFinite(num) && num > 0 ? String(num) : null;
+}
+
+function upsertPiaToken(parts, tokenRe, newToken) {
+  const idx = parts.findIndex((p, i) => i > 0 && tokenRe.test(p));
+  if (idx >= 0) {
+    parts[idx] = newToken;
+  } else {
+    parts.push(newToken);
+  }
+}
+
+function updatePiaLineSpecs(line, override) {
+  if (!override || typeof override !== 'object') return line;
+  const segments = line.trim().split('->').map((s) => s.trim());
+  const firstSeg = segments[0];
+  const match = firstSeg.match(/^\[(.*)\]$/);
+  if (!match) return line;
+
+  const parts = match[1].split(':').map((p) => p.trim());
+
+  if ('section' in override) {
+    const val = parsePositiveDecimal(override.section, /mm²?$/i);
+    if (val) upsertPiaToken(parts, CABLE_TOKEN_RE, `${val}mm`);
+  }
+  if ('tube' in override) {
+    const val = parsePositiveInteger(override.tube, /^T/i, /mm$/i);
+    if (val) upsertPiaToken(parts, TUBE_TOKEN_RE, `T${val}`);
+  }
+  if ('length' in override) {
+    const val = parsePositiveDecimal(override.length, /m$/i);
+    if (val) upsertPiaToken(parts, LENGTH_TOKEN_RE, `${val}m`);
+  }
+  if ('power' in override) {
+    const val = parsePositiveDecimal(override.power, /W$/i);
+    if (val) upsertPiaToken(parts, POWER_TOKEN_RE, `${val}W`);
+  }
+  if ('voltage' in override) {
+    const val = parsePositiveInteger(override.voltage, null, /V$/i);
+    if (val) upsertPiaToken(parts, VOLTAGE_TOKEN_RE, `${val}V`);
+  }
+
+  segments[0] = `[${parts.join(':')}]`;
+  return segments.join(' -> ');
+}
+
+function stripBakedOverrides(override) {
+  if (!override || typeof override !== 'object') return undefined;
+  const remaining = { __reviewed: true };
+
+  if ('usage' in override) {
+    remaining.usage = override.usage;
+  }
+  if ('section' in override && !parsePositiveDecimal(override.section, /mm²?$/i)) {
+    remaining.section = override.section;
+  }
+  if ('tube' in override && !parsePositiveInteger(override.tube, /^T/i, /mm$/i)) {
+    remaining.tube = override.tube;
+  }
+  if ('length' in override && !parsePositiveDecimal(override.length, /m$/i)) {
+    remaining.length = override.length;
+  }
+  if ('power' in override && !parsePositiveDecimal(override.power, /W$/i)) {
+    remaining.power = override.power;
+  }
+  if ('voltage' in override && !parsePositiveInteger(override.voltage, null, /V$/i)) {
+    remaining.voltage = override.voltage;
+  }
+
+  return remaining;
+}
+
+/**
+ * Persists per-circuit table overrides (`section`, `tube`, `length`, `power`, `voltage`)
+ * directly into the matching `[PIA:...]` tokens of the shorthand text.
+ */
+export function syncCircuitOverrides(textCode, overridesByIndex = []) {
+  if (!overridesByIndex || overridesByIndex.length === 0) {
+    return String(textCode || '');
+  }
+  const hasAny = overridesByIndex.some(
+    (o) => o && typeof o === 'object' && Object.keys(o).some((k) => k !== '__reviewed')
+  );
+  if (!hasAny) {
+    return String(textCode || '');
+  }
+
+  const lines = normalizeShorthandLines(textCode);
+  const piaIndices = findPiaLineIndices(lines);
+  const nextLines = [...lines];
+
+  piaIndices.forEach((lineIdx, idx) => {
+    const override = overridesByIndex[idx];
+    if (override && typeof override === 'object') {
+      nextLines[lineIdx] = updatePiaLineSpecs(nextLines[lineIdx], override);
+    }
+  });
+
+  return nextLines.join('\n');
+}
+
+/**
+ * Remaps `manualValues` (keyed by parser node IDs) onto new node IDs after a move,
+ * split, or delete operation so non-shorthand edits (e.g. custom `usage`) and reviewed
+ * status follow their circuit instead of being erased or shifting to the wrong row.
+ */
+export function remapManualValues(oldIds, newIds, manualValues = {}, action = {}) {
+  const entries = (oldIds || []).map((id) => manualValues[id]);
+  let nextEntries = [...entries];
+
+  if (action.type === 'move') {
+    const { fromIndex, toIndex } = action;
+    if (
+      fromIndex >= 0 &&
+      toIndex >= 0 &&
+      fromIndex < nextEntries.length &&
+      toIndex < nextEntries.length &&
+      fromIndex !== toIndex
+    ) {
+      const [moved] = nextEntries.splice(fromIndex, 1);
+      nextEntries.splice(toIndex, 0, moved);
+    }
+  } else if (action.type === 'split') {
+    const { index } = action;
+    if (index >= 0 && index < nextEntries.length) {
+      const orig = nextEntries[index];
+      const dup = orig ? { ...orig } : undefined;
+      nextEntries.splice(index + 1, 0, dup);
+    }
+  } else if (action.type === 'delete') {
+    const { index } = action;
+    if (index >= 0 && index < nextEntries.length) {
+      nextEntries.splice(index, 1);
+    }
+  }
+
+  const nextManual = {};
+  (newIds || []).forEach((id, idx) => {
+    const entry = stripBakedOverrides(nextEntries[idx]);
+    if (entry) {
+      nextManual[id] = entry;
+    }
+  });
+  return nextManual;
 }
 
 /**
@@ -146,7 +311,7 @@ function buildSplitTargetName(existingTarget, allLines) {
 /**
  * Moves a circuit from `fromIndex` to `toIndex` (0-based among circuit entries).
  */
-export function moveCircuit(circuits, fromIndex, toIndex) {
+export function moveCircuit(circuits, fromIndex, toIndex, overridesByIndex = null) {
   if (Array.isArray(circuits)) {
     if (
       fromIndex < 0 ||
@@ -163,7 +328,8 @@ export function moveCircuit(circuits, fromIndex, toIndex) {
     return copy;
   }
 
-  const lines = normalizeShorthandLines(circuits);
+  const synced = overridesByIndex ? syncCircuitOverrides(circuits, overridesByIndex) : circuits;
+  const lines = normalizeShorthandLines(synced);
   const piaIndices = findPiaLineIndices(lines);
   if (
     fromIndex < 0 ||
@@ -172,7 +338,7 @@ export function moveCircuit(circuits, fromIndex, toIndex) {
     toIndex >= piaIndices.length ||
     fromIndex === toIndex
   ) {
-    return String(circuits || '');
+    return String(synced || '');
   }
 
   const piaLines = piaIndices.map((lineIdx) => lines[lineIdx]);
@@ -187,9 +353,10 @@ export function moveCircuit(circuits, fromIndex, toIndex) {
 }
 
 /**
- * Splits a circuit row at `index`, duplicating it right after itself with half the length.
+ * Splits a circuit row at `index`, duplicating it right after itself while preserving
+ * the original cable length on both halves (safer for voltage drop).
  */
-export function splitCircuit(circuits, index, currentLength = null) {
+export function splitCircuit(circuits, index, currentLength = null, overridesByIndex = null) {
   if (Array.isArray(circuits)) {
     if (index < 0 || index >= circuits.length) {
       return [...circuits];
@@ -198,9 +365,9 @@ export function splitCircuit(circuits, index, currentLength = null) {
     const target = copy[index];
     if (typeof target === 'object' && target !== null) {
       const origLen = currentLength ?? target.length ?? 15;
-      const halfStr = formatHalfLength(origLen);
-      const halfVal = typeof target.length === 'number' ? Number(halfStr) : halfStr;
-      const updatedOrig = { ...target, length: halfVal };
+      const keptStr = formatPreservedLength(origLen);
+      const keptVal = typeof target.length === 'number' ? Number(keptStr) : keptStr;
+      const updatedOrig = { ...target, length: keptVal };
       const dupLabel = target.label
         ? `${target.label}_2`
         : (target.name ? `${target.name} (2)` : undefined);
@@ -208,7 +375,7 @@ export function splitCircuit(circuits, index, currentLength = null) {
         ...target,
         ...(dupLabel && target.label ? { label: dupLabel } : {}),
         ...(dupLabel && !target.label && target.name ? { name: dupLabel } : {}),
-        length: halfVal,
+        length: keptVal,
       };
       copy.splice(index, 1, updatedOrig, duplicated);
       return copy;
@@ -217,10 +384,11 @@ export function splitCircuit(circuits, index, currentLength = null) {
     return copy;
   }
 
-  const lines = normalizeShorthandLines(circuits);
+  const synced = overridesByIndex ? syncCircuitOverrides(circuits, overridesByIndex) : circuits;
+  const lines = normalizeShorthandLines(synced);
   const piaIndices = findPiaLineIndices(lines);
   if (index < 0 || index >= piaIndices.length) {
-    return String(circuits || '');
+    return String(synced || '');
   }
 
   const lineIdx = piaIndices[index];
@@ -228,9 +396,9 @@ export function splitCircuit(circuits, index, currentLength = null) {
   const origLen = currentLength != null && currentLength !== ''
     ? currentLength
     : extractPiaLineLength(origLine);
-  const halfLen = formatHalfLength(origLen);
+  const keptLen = formatPreservedLength(origLen);
 
-  const updatedOrigLine = updatePiaLineLength(origLine, halfLen);
+  const updatedOrigLine = updatePiaLineLength(origLine, keptLen);
   const segments = updatedOrigLine.split('->').map((s) => s.trim());
   const existingTarget = segments.length > 1 ? segments[1] : `C${index + 1}`;
   const splitTarget = buildSplitTargetName(existingTarget, lines);
@@ -281,7 +449,7 @@ export function addCircuit(circuits, typeCode = 'C2', rebtConfig = {}) {
 /**
  * Deletes the circuit at `index` (0-based among circuit entries).
  */
-export function deleteCircuit(circuits, index) {
+export function deleteCircuit(circuits, index, overridesByIndex = null) {
   if (Array.isArray(circuits)) {
     if (index < 0 || index >= circuits.length) {
       return [...circuits];
@@ -289,10 +457,11 @@ export function deleteCircuit(circuits, index) {
     return circuits.filter((_, i) => i !== index);
   }
 
-  const lines = normalizeShorthandLines(circuits);
+  const synced = overridesByIndex ? syncCircuitOverrides(circuits, overridesByIndex) : circuits;
+  const lines = normalizeShorthandLines(synced);
   const piaIndices = findPiaLineIndices(lines);
   if (index < 0 || index >= piaIndices.length) {
-    return String(circuits || '');
+    return String(synced || '');
   }
 
   const lineIdx = piaIndices[index];
