@@ -442,6 +442,42 @@
             box-shadow: 0 0 0 1px #0088ff, 0 6px 18px rgba(0, 136, 255, 0.2);
         }
 
+        .combi-helper-banner {
+            background: rgba(245, 158, 11, 0.1);
+            border: 1px solid rgba(245, 158, 11, 0.42);
+            border-radius: 10px;
+            padding: 0.75rem 0.9rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.55rem;
+        }
+
+        .combi-helper-text {
+            font-size: 0.8rem;
+            line-height: 1.35;
+            color: #fde68a;
+            margin: 0;
+        }
+
+        .combi-helper-btn {
+            align-self: flex-start;
+            background: rgba(245, 158, 11, 0.2);
+            border: 1px solid rgba(245, 158, 11, 0.6);
+            color: #fef3c7;
+            font-size: 0.78rem;
+            font-weight: 700;
+            padding: 0.45rem 0.75rem;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background 0.15s ease, transform 0.1s ease;
+        }
+
+        .combi-helper-btn:hover {
+            background: rgba(245, 158, 11, 0.35);
+            color: #ffffff;
+            transform: translateY(-1px);
+        }
+
         .component-card.highlighted {
             border-color: #f39c12;
             background: #231e15;
@@ -1031,7 +1067,9 @@
                 vault_receipt_title: "Photo kept. Your Tracking ID:",
                 vault_receipt_note: "Write it down. To have this photo deleted, email marjalelectricista@gmail.com with this ID.",
                 no_detections: "No components detected in this image.",
-                no_detections_hint: "Try a clearer photo with the panel cover open."
+                no_detections_hint: "Try a clearer photo with the panel cover open.",
+                combi_helper_hint: "Surge protector (OVERSURGE) detected next to an MCB with no main breaker (IGA).",
+                btn_mark_combi: "Mark as IGA + SPD Combi"
             },
             es: {
                 nav_home: "Inicio", nav_analysis: "Analizador IA", nav_unifilar: "Generador Unifilar", nav_blog: "Blog",
@@ -1056,7 +1094,9 @@
                 vault_receipt_title: "Foto guardada. Tu ID de seguimiento:",
                 vault_receipt_note: "Anótalo. Para que borremos esta foto, escribe a marjalelectricista@gmail.com con este ID.",
                 no_detections: "No se detectaron componentes en esta imagen.",
-                no_detections_hint: "Prueba con una foto más clara y la tapa del cuadro abierta."
+                no_detections_hint: "Prueba con una foto más clara y la tapa del cuadro abierta.",
+                combi_helper_hint: "Detectado protector de sobretensiones (OVERSURGE) junto a un magnetotérmico sin IGA.",
+                btn_mark_combi: "Marcar como IGA + SPD Combi"
             },
             fr: {
                 nav_home: "Accueil", nav_analysis: "Analyseur IA", nav_unifilar: "Générateur de schéma", nav_blog: "Blog",
@@ -1081,7 +1121,9 @@
                 vault_receipt_title: "Photo conservée. Votre identifiant de suivi :",
                 vault_receipt_note: "Notez-le. Pour faire supprimer cette photo, écrivez à marjalelectricista@gmail.com avec cet identifiant.",
                 no_detections: "Aucun composant détecté dans cette image.",
-                no_detections_hint: "Essayez une photo plus nette avec le couvercle du tableau ouvert."
+                no_detections_hint: "Essayez une photo plus nette avec le couvercle du tableau ouvert.",
+                combi_helper_hint: "Parafoudre (OVERSURGE) détecté à côté d'un disjoncteur sans IGA principal.",
+                btn_mark_combi: "Marquer comme IGA + SPD Combi"
             }
         };
 
@@ -1529,10 +1571,86 @@
             drawPanel(index);
         }
 
+        function findIgaSpdCombiCandidate(items) {
+            if (!Array.isArray(items) || items.length < 2) return null;
+            if (items.some(c => c.class === 'MAINBREAKER')) return null;
+
+            const indexed = items.map((comp, idx) => ({ comp, idx }));
+            const boxed = indexed.filter(x => Array.isArray(x.comp.box) && x.comp.box.length === 4);
+
+            if (boxed.length >= 2) {
+                const heights = boxed.map(x => x.comp.box[3] - x.comp.box[1]).sort((a, b) => a - b);
+                const tolerance = (heights[Math.floor(heights.length / 2)] || 0) / 2;
+                const middle = x => (x.comp.box[1] + x.comp.box[3]) / 2;
+                const rails = [];
+                [...boxed].sort((a, b) => middle(a) - middle(b)).forEach(entry => {
+                    const rail = rails[rails.length - 1];
+                    if (rail && middle(entry) - rail.y <= tolerance) {
+                        rail.items.push(entry);
+                        rail.y = rail.items.reduce((sum, i) => sum + middle(i), 0) / rail.items.length;
+                    } else {
+                        rails.push({ y: middle(entry), items: [entry] });
+                    }
+                });
+                for (const rail of rails) {
+                    const sorted = rail.items.sort((a, b) => a.comp.box[0] - b.comp.box[0]);
+                    for (let i = 0; i < sorted.length; i++) {
+                        if (sorted[i].comp.class !== 'OVERSURGE') continue;
+                        if (i > 0 && sorted[i - 1].comp.class === 'MCB') {
+                            return { mcbIndex: sorted[i - 1].idx, spdIndex: sorted[i].idx };
+                        }
+                        if (i < sorted.length - 1 && sorted[i + 1].comp.class === 'MCB') {
+                            return { mcbIndex: sorted[i + 1].idx, spdIndex: sorted[i].idx };
+                        }
+                    }
+                }
+                return null;
+            }
+
+            // Fallback if items do not have bounding boxes
+            for (let i = 0; i < items.length; i++) {
+                if (items[i].class !== 'OVERSURGE') continue;
+                if (i > 0 && items[i - 1].class === 'MCB') return { mcbIndex: i - 1, spdIndex: i };
+                if (i < items.length - 1 && items[i + 1].class === 'MCB') return { mcbIndex: i + 1, spdIndex: i };
+            }
+            return null;
+        }
+
+        window.markIgaSpdCombi = (mcbIndex, spdIndex) => {
+            if (!components[mcbIndex]) return;
+            components[mcbIndex].class = 'MAINBREAKER';
+            components[mcbIndex].combi = true;
+            if (components[spdIndex]) {
+                components[spdIndex].class = 'OVERSURGE';
+            }
+            saveToLocalStorage();
+            populateSidebar();
+            drawPanel(mcbIndex);
+        };
+
         function populateSidebar() {
             componentList.innerHTML = '';
             compCount.innerText = `${components.length} ${T('found_suffix')}`;
             if (footerCountText) footerCountText.innerText = `${components.length} Breakers Ready`;
+
+            const combiCandidate = findIgaSpdCombiCandidate(components);
+            if (combiCandidate) {
+                const banner = document.createElement('div');
+                banner.className = 'combi-helper-banner';
+                banner.id = 'iga-spd-combi-banner';
+                banner.setAttribute('data-testid', 'iga-spd-combi-helper');
+                banner.innerHTML = `
+                    <p class="combi-helper-text">${T('combi_helper_hint')}</p>
+                    <button
+                        type="button"
+                        class="combi-helper-btn"
+                        id="mark-iga-spd-combi-btn"
+                        data-testid="mark-iga-spd-combi-btn"
+                        onclick="markIgaSpdCombi(${combiCandidate.mcbIndex}, ${combiCandidate.spdIndex})"
+                    >${T('btn_mark_combi')}</button>
+                `;
+                componentList.appendChild(banner);
+            }
 
             components.forEach((comp, index) => {
                 const card = document.createElement('div');
@@ -1911,6 +2029,7 @@
                 return;
             }
             localStorage.setItem("panelsafe_unifilar_code", shorthandCode);
+            localStorage.setItem("panelsafe_unifilar_handoff_ts", String(Date.now()));
             window.location.href = "/unifilar/";
         };
 

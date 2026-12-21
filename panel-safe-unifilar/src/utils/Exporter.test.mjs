@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCieSummaryData,
   buildMtdScheduleRows,
+  formatCieSummaryText,
   formatMtdScheduleCsv,
   formatMtdScheduleTsv,
 } from './Exporter.js';
@@ -59,4 +61,66 @@ test('formatMtdScheduleCsv uses UTF-8 BOM, semicolons for Spanish Excel, and inc
   // Semicolon in usage must be quoted
   assert.ok(lines[2].endsWith(';"Tomas; salón"'));
   assert.ok(lines[3].startsWith('ID 2 SI — 40A / 30mA (A S);C9;'));
+});
+
+test('buildCieSummaryData and formatCieSummaryText include all legalization fields', () => {
+  const pias = SAMPLE_GROUPS.flatMap((g) => g.children);
+  const summary = buildCieSummaryData({
+    selectedRegion: 'Comunidad Valenciana',
+    metadataValues: {
+      installer_company: 'Instalaciones Levante S.L.',
+      reg_number: '10-B-000123',
+      icc: '6 kA',
+    },
+    titleBlockData: {
+      holder: 'Laura Gómez',
+      address: 'Av. del Puerto 42, Valencia',
+      cups: 'ES0021000012345678AB',
+      date: '2026-12-22',
+    },
+    supplyPhase: 'single',
+    supplyVoltage: 230,
+    conductorSpec: '2x10',
+    mainFeedData: {
+      material: 'Cu',
+      cableType: 'RZ1-K (AS)',
+      conduitDiameter: '32',
+      lengthMeters: '15',
+      cgpFuse: '63A',
+      earthingSystem: 'TT',
+      earthResistance: '18',
+      peSpec: '16mm² Cu / 3m',
+    },
+    installationMethod: 'B1',
+    iga: { rating: '40A', poles: '2P' },
+    igaCurve: 'C',
+    igaBreakingKa: '6kA',
+    spd: { subtype: 'Tipo 2' },
+    rcdGroups: SAMPLE_GROUPS,
+    pias,
+    circuitData: SAMPLE_CIRCUIT_DATA,
+    diSummary: { maxPowerKw: 9.2, vdropPercent: 0.91, vdropLimit: 1.5, ampacityCorrectedAmps: 50 },
+    complianceWarnings: [],
+    fvData: { target: 'FV1', powerLabel: '5kW' },
+    showFvBranch: true,
+    rcdShortLabel: 'ID',
+  });
+
+  assert.equal(summary.holder, 'Laura Gómez');
+  assert.equal(summary.cups, 'ES0021000012345678AB');
+  assert.equal(summary.maxPowerKw, '9.20 kW');
+  assert.equal(summary.circuitCount, 3);
+  assert.equal(summary.totalInstalledWatts, 11500);
+  assert.match(summary.rcdSummary, /ID 1: 40A \/ 30mA \(A\) \[2\]/);
+  assert.match(summary.fvSpec, /FV1 · 5kW/);
+
+  const text = formatCieSummaryText(summary);
+  assert.ok(text.includes('Laura Gómez'));
+  assert.ok(text.includes('ES0021000012345678AB'));
+  assert.ok(text.includes('Instalaciones Levante S.L.'));
+  assert.ok(text.includes('9.20 kW'));
+  assert.ok(text.includes('40A / 2P · C · 6kA'));
+  assert.ok(text.includes('Tipo 2'));
+  assert.ok(text.includes('11500 W (11.50 kW)'));
+  assert.ok(text.includes('OK (0 avisos)'));
 });

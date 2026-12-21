@@ -1,71 +1,94 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import RegionSelector from './components/RegionSelector';
 import Editor from './components/Editor';
 import BoardVisualizer from './components/BoardVisualizer';
 import { parseUnifilarText } from './parser/diagramParser';
 import { useLanguage } from './i18n.jsx';
+import {
+  clearProjectStorage,
+  createDefaultProject,
+  exportProjectToJsonFile,
+  loadProjectFromStorage,
+  saveProjectToStorage,
+  validateAndNormalizeProject,
+} from './utils/projectPersistence';
 import './App.css';
+
+function getPartnerParam() {
+  try {
+    return new URLSearchParams(window.location.search).get('partner');
+  } catch {
+    return null;
+  }
+}
 
 function App() {
   const { lang, setLang, t } = useLanguage();
+  const partner = useMemo(() => getPartnerParam(), []);
 
-  // 1. STATE MANAGEMENT
-  // textCode holds the raw shorthand text input from the editor.
-  const [textCode, setTextCode] = useState(() => {
-    return localStorage.getItem("panelsafe_unifilar_code") || (
-      `// PanelSafe Shorthand Code - Esquema Unifilar\n` +
-      `// Formato: [TIPO:RATING:CABLE:TUBO] -> Destino\n\n` +
-      `[IGA:40A:2P] -> [SPD] -> [RCD:40A:30mA:2P]\n\n` +
-      `// Circuitos de protección individual (REBT)\n` +
-      `[PIA:10A:1.5mm:T18] -> C1\n` +
-      `[PIA:16A:2.5mm:T20] -> C2\n` +
-      `[PIA:25A:6mm:T25] -> C3\n` +
-      `[PIA:20A:4mm:T20] -> C4\n` +
-      `[PIA:16A:2.5mm:T20] -> C5\n` +
-      `[PIA:16A:2.5mm:T25] -> C13`
-    );
+  // Load initial project state once from localStorage (preserving analysis.html handoff)
+  const initialLoad = useMemo(
+    () => loadProjectFromStorage(window.localStorage, partner),
+    [partner],
+  );
+
+  // 1. STATE MANAGEMENT (full project state auto-saved to panelsafe_unifilar_project_v1)
+  const [textCode, setTextCode] = useState(initialLoad.project.textCode);
+  const [selectedRegion, setSelectedRegion] = useState(initialLoad.project.selectedRegion);
+  const [metadataValues, setMetadataValues] = useState(initialLoad.project.metadataValues);
+  const [titleBlockData, setTitleBlockData] = useState(initialLoad.project.titleBlockData);
+  const [mainFeedData, setMainFeedData] = useState(initialLoad.project.mainFeedData);
+  const [manualValues, setManualValues] = useState(initialLoad.project.manualValues);
+  const [nodeOffsets, setNodeOffsets] = useState(initialLoad.project.nodeOffsets);
+
+  const [showRecoveryToast, setShowRecoveryToast] = useState(initialLoad.recovered);
+  const [importFeedback, setImportFeedback] = useState(null);
+
+  const handoffMetaRef = useRef({
+    handoffCode: initialLoad.handoffCode,
+    handoffTs: initialLoad.handoffTs,
   });
+  const hasMountedRef = useRef(false);
+  const skipNextSaveRef = useRef(false);
+  const importInputRef = useRef(null);
 
-  // selectedRegion holds the current Comunidad Autónoma select value.
-  const [selectedRegion, setSelectedRegion] = useState('Comunidad Valenciana');
-
-  // Public /unifilar/ starts with blank installer/registration fields; only
-  // ?partner=electromarjal pre-fills ElectroMarjal's verified license details.
-  const [metadataValues, setMetadataValues] = useState(() => {
-    const partner = new URLSearchParams(window.location.search).get('partner');
-    if (partner === 'electromarjal') {
-      return {
-        reg_number: '10-B-D00-12059653',
-        installer_company: 'Marjal Instalaciones Eléctricas',
-        icc: '6 kA',
-        voltage_drop: '1.5%',
-      };
+  // Auto-save full project state on any change after initial mount
+  useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
     }
-    return {
-      reg_number: '',
-      installer_company: '',
-      icc: '6 kA',
-      voltage_drop: '1.5%',
-    };
-  });
-
-  const [titleBlockData, setTitleBlockData] = useState(() => ({
-    holder: '',
-    address: '',
-    cups: '',
-    date: new Date().toISOString().slice(0, 10),
-    showTitleBlock: true,
-    showLegend: true,
-  }));
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
+    saveProjectToStorage(
+      window.localStorage,
+      {
+        textCode,
+        selectedRegion,
+        metadataValues,
+        titleBlockData,
+        mainFeedData,
+        manualValues,
+        nodeOffsets,
+      },
+      handoffMetaRef.current,
+    );
+  }, [
+    textCode,
+    selectedRegion,
+    metadataValues,
+    titleBlockData,
+    mainFeedData,
+    manualValues,
+    nodeOffsets,
+  ]);
 
   // 2. DATA FLOW & COMPUTED STATE (REAL-TIME PARSING)
-  // useMemo runs the parsing logic whenever textCode changes.
-  // This computes a flat array of nodes with targets to represent the board hierarchy.
   const parsedNodes = useMemo(() => {
     return parseUnifilarText(textCode);
   }, [textCode]);
-
-  const [manualResetKey, setManualResetKey] = useState(0);
 
   // 3. EVENT HANDLERS
   const handleTextChange = (newValue) => {
@@ -74,29 +97,95 @@ function App() {
 
   const handleApplyTemplate = (templateCode) => {
     setTextCode(templateCode);
-    setManualResetKey((k) => k + 1);
+    setManualValues({});
+    setNodeOffsets({});
   };
 
   const handleRegionChange = (newRegion) => {
     setSelectedRegion(newRegion);
-    // Values are keyed per-field, and each region only renders its own field
-    // keys (see regional_fields.json), so leftover values from a previous
-    // region are simply not shown -- no need to wipe them, and doing so
-    // silently deleted anything typed if the dropdown was touched again.
   };
 
   const handleMetadataChange = (key, value) => {
     setMetadataValues((prev) => ({
       ...prev,
-      [key]: value
+      [key]: value,
     }));
   };
 
   const handleTitleBlockChange = (key, value) => {
     setTitleBlockData((prev) => ({
       ...prev,
-      [key]: value
+      [key]: value,
     }));
+  };
+
+  const handleResetNodeOffsets = () => {
+    setNodeOffsets({});
+  };
+
+  const handleExportJson = () => {
+    exportProjectToJsonFile({
+      textCode,
+      selectedRegion,
+      metadataValues,
+      titleBlockData,
+      mainFeedData,
+      manualValues,
+      nodeOffsets,
+    });
+  };
+
+  const handleImportJsonClick = () => {
+    if (importInputRef.current) {
+      importInputRef.current.value = '';
+      importInputRef.current.click();
+    }
+  };
+
+  const handleImportJsonFile = (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || ''));
+        const validated = validateAndNormalizeProject(parsed, partner);
+        if (!validated.ok) {
+          setImportFeedback({ type: 'error', text: t('import_json_error') });
+          return;
+        }
+        const { project } = validated;
+        setTextCode(project.textCode);
+        setSelectedRegion(project.selectedRegion);
+        setMetadataValues(project.metadataValues);
+        setTitleBlockData(project.titleBlockData);
+        setMainFeedData(project.mainFeedData);
+        setManualValues(project.manualValues);
+        setNodeOffsets(project.nodeOffsets);
+        setShowRecoveryToast(false);
+        setImportFeedback({ type: 'ok', text: t('import_json_success') });
+      } catch {
+        setImportFeedback({ type: 'error', text: t('import_json_error') });
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleResetProject = () => {
+    skipNextSaveRef.current = true;
+    clearProjectStorage(window.localStorage);
+    handoffMetaRef.current = { handoffCode: null, handoffTs: null };
+    const fresh = createDefaultProject(partner);
+    setTextCode(fresh.textCode);
+    setSelectedRegion(fresh.selectedRegion);
+    setMetadataValues(fresh.metadataValues);
+    setTitleBlockData(fresh.titleBlockData);
+    setMainFeedData(fresh.mainFeedData);
+    setManualValues(fresh.manualValues);
+    setNodeOffsets(fresh.nodeOffsets);
+    setShowRecoveryToast(false);
+    setImportFeedback(null);
   };
 
   return (
@@ -144,6 +233,22 @@ function App() {
       <div className="disclaimer-banner">
         {t('disclaimer')}
       </div>
+
+      {/* Browser persistence recovery toast (dismissible, hidden in print) */}
+      {showRecoveryToast && (
+        <div className="recovery-toast no-print" data-testid="recovery-toast" aria-live="polite">
+          <span>{t('project_recovered_toast')}</span>
+          <button
+            type="button"
+            className="recovery-toast-dismiss"
+            data-testid="recovery-toast-dismiss"
+            onClick={() => setShowRecoveryToast(false)}
+            aria-label={t('toast_dismiss')}
+          >
+            ✕ {t('toast_dismiss')}
+          </button>
+        </div>
+      )}
 
       {/* Main Grid Layout */}
       <main className="app-main-grid">
@@ -223,6 +328,54 @@ function App() {
                 </label>
               </div>
             </div>
+
+            {/* Project Persistence Controls: Export JSON / Import JSON / Reset */}
+            <div className="project-actions-bar no-print" data-testid="project-actions-bar">
+              <span className="macro-label">{t('project_actions_label')}</span>
+              <div className="macro-buttons">
+                <button
+                  type="button"
+                  className="macro-btn main-head-btn"
+                  data-testid="export-json-btn"
+                  onClick={handleExportJson}
+                >
+                  {t('btn_export_json')}
+                </button>
+                <button
+                  type="button"
+                  className="macro-btn"
+                  data-testid="import-json-btn"
+                  onClick={handleImportJsonClick}
+                >
+                  {t('btn_import_json')}
+                </button>
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="visually-hidden"
+                  data-testid="import-json-input"
+                  aria-label={t('btn_import_json')}
+                  onChange={handleImportJsonFile}
+                />
+                <button
+                  type="button"
+                  className="macro-btn project-reset-btn"
+                  data-testid="reset-project-btn"
+                  onClick={handleResetProject}
+                >
+                  {t('btn_reset_project')}
+                </button>
+              </div>
+              {importFeedback && (
+                <p
+                  className={`import-feedback ${importFeedback.type}`}
+                  data-testid="import-json-feedback"
+                >
+                  {importFeedback.text}
+                </p>
+              )}
+            </div>
           </div>
 
           <div className="panel-card editor-card-wrapper">
@@ -241,12 +394,18 @@ function App() {
               parsedNodes={parsedNodes}
               textCode={textCode}
               onTextChange={handleTextChange}
-              manualResetKey={manualResetKey}
               selectedRegion={selectedRegion}
               metadataValues={metadataValues}
               titleBlockData={titleBlockData}
+              mainFeedData={mainFeedData}
+              onMainFeedDataChange={setMainFeedData}
+              manualValues={manualValues}
+              onManualValuesChange={setManualValues}
+              nodeOffsets={nodeOffsets}
+              onNodeOffsetsChange={setNodeOffsets}
+              onResetNodeOffsets={handleResetNodeOffsets}
             />
-            
+
             {/* Live Compliance & Metadata Overlay */}
             {selectedRegion && (
               <div className="canvas-footer-summary">
@@ -257,7 +416,7 @@ function App() {
                     <div className="stamp-details">{t('compliance_details', { region: selectedRegion })}</div>
                   </div>
                 </div>
-                
+
                 {Object.keys(metadataValues).length > 0 && (
                   <div className="metadata-summary-chips">
                     {Object.entries(metadataValues).map(([key, val]) => (

@@ -1,15 +1,19 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch';
 import {
+  buildCieSummaryData,
   buildMtdScheduleRows,
   downloadMtdScheduleCsv,
   exportSvgToFile,
   exportSvgToImage,
+  formatCieSummaryText,
   formatMtdScheduleTsv,
 } from '../utils/Exporter';
 import rebtDefaults from '../config/rebt_defaults.json';
 import { useLanguage } from '../i18n.jsx';
 import { groupCircuitsByRcd, parseUnifilarText } from '../parser/diagramParser';
+import { DEFAULT_MAIN_FEED_DATA } from '../utils/projectPersistence';
+import RebtTooltip from './RebtTooltip';
 import {
   DEFAULT_DIAGRAM_LANG,
   DIAGRAM_LANGS,
@@ -67,10 +71,16 @@ export default function BoardVisualizer({
   parsedNodes,
   textCode = '',
   onTextChange = null,
-  manualResetKey = 0,
   selectedRegion = '',
   metadataValues = {},
   titleBlockData = {},
+  mainFeedData: controlledMainFeedData = null,
+  onMainFeedDataChange = null,
+  manualValues: controlledManualValues = null,
+  onManualValuesChange = null,
+  nodeOffsets: controlledNodeOffsets = null,
+  onNodeOffsetsChange = null,
+  onResetNodeOffsets = null,
 }) {
   const { lang, t } = useLanguage();
   const svgRef = useRef(null);
@@ -92,32 +102,135 @@ export default function BoardVisualizer({
   const hasFv1Circuit = pias.some((p) => /\bFV1\b/i.test(p.target || ''));
   const showFvBranch = hasFv1Circuit || Boolean(fvData);
 
-  // 2. EDITABLE CIRCUIT CHARACTERISTICS & ENVELOPE STATE
-  const [manualValues, setManualValues] = useState({});
+  // 2. EDITABLE CIRCUIT CHARACTERISTICS, ENVELOPE & DRAGGABLE OFFSETS STATE
+  const [internalManualValues, setInternalManualValues] = useState({});
+  const [internalMainFeedData, setInternalMainFeedData] = useState({ ...DEFAULT_MAIN_FEED_DATA });
+  const [internalNodeOffsets, setInternalNodeOffsets] = useState({});
+
+  const manualValues = controlledManualValues ?? internalManualValues;
+  const setManualValues = onManualValuesChange ?? setInternalManualValues;
+  const mainFeedData = controlledMainFeedData ?? internalMainFeedData;
+  const setMainFeedData = onMainFeedDataChange ?? setInternalMainFeedData;
+  const nodeOffsets = controlledNodeOffsets ?? internalNodeOffsets;
+  const setNodeOffsets = onNodeOffsetsChange ?? setInternalNodeOffsets;
+
   const [newCircuitType, setNewCircuitType] = useState('C2');
   const [mtdOpen, setMtdOpen] = useState(false);
   const [copiedTsv, setCopiedTsv] = useState(false);
+  const [cieOpen, setCieOpen] = useState(false);
+  const [copiedCie, setCopiedCie] = useState(false);
+
+  // Draggable SVG label offsets
+  const dragStateRef = useRef(null);
+  const [draggingKey, setDraggingKey] = useState(null);
+
+  const toSvgCoords = useCallback((clientX, clientY) => {
+    const svg = svgRef.current;
+    if (!svg) return { x: clientX, y: clientY };
+    const ctm = typeof svg.getScreenCTM === 'function' ? svg.getScreenCTM() : null;
+    if (ctm && typeof svg.createSVGPoint === 'function') {
+      const pt = svg.createSVGPoint();
+      pt.x = clientX;
+      pt.y = clientY;
+      const transformed = pt.matrixTransform(ctm.inverse());
+      return { x: transformed.x, y: transformed.y };
+    }
+    return { x: clientX, y: clientY };
+  }, []);
+
+  const updateDragPosition = useCallback((clientX, clientY) => {
+    const active = dragStateRef.current;
+    if (!active) return;
+    const currentPt = toSvgCoords(clientX, clientY);
+    const nextX = Math.round(active.initialOffset.x + (currentPt.x - active.startSvgPt.x));
+    const nextY = Math.round(active.initialOffset.y + (currentPt.y - active.startSvgPt.y));
+    setNodeOffsets((prev) => ({
+      ...prev,
+      [active.key]: { x: nextX, y: nextY },
+    }));
+  }, [setNodeOffsets, toSvgCoords]);
+
+  const finishDrag = useCallback(() => {
+    dragStateRef.current = null;
+    setDraggingKey(null);
+  }, []);
 
   useEffect(() => {
-    setManualValues({});
-  }, [manualResetKey]);
+    if (!draggingKey) return undefined;
+    const onWinMove = (event) => {
+      if (!dragStateRef.current) return;
+      updateDragPosition(event.clientX, event.clientY);
+    };
+    const onWinUp = () => {
+      finishDrag();
+    };
+    window.addEventListener('pointermove', onWinMove);
+    window.addEventListener('pointerup', onWinUp);
+    window.addEventListener('pointercancel', onWinUp);
+    return () => {
+      window.removeEventListener('pointermove', onWinMove);
+      window.removeEventListener('pointerup', onWinUp);
+      window.removeEventListener('pointercancel', onWinUp);
+    };
+  }, [draggingKey, finishDrag, updateDragPosition]);
 
-  const [mainFeedData, setMainFeedData] = useState({
-    supplyPhase: null, // null = auto from IGA poles ('single' | 'three')
-    conductorSpec: null,
-    material: 'Cu',
-    cableType: 'RZ1-K (AS)',
-    conduitDiameter: '32',
-    lengthMeters: '15',
-    installationMethod: null,
-    meterLocation: 'cpm',
-    cgpFuse: '63A',
-    earthingSystem: 'TT',
-    earthResistance: '',
-    peSpec: '16mm² Cu / 3m',
-    igaCurve: null,
-    igaBreakingKa: null,
-  });
+  const getDraggableProps = (nodeKey) => {
+    const offset = nodeOffsets[nodeKey] || { x: 0, y: 0 };
+    const isDraggingThis = draggingKey === nodeKey;
+    return {
+      className: `svg-draggable-label${isDraggingThis ? ' dragging' : ''}`,
+      'data-testid': `draggable-${nodeKey}`,
+      'data-offset-x': offset.x,
+      'data-offset-y': offset.y,
+      transform: `translate(${offset.x}, ${offset.y})`,
+      style: { cursor: isDraggingThis ? 'grabbing' : 'grab' },
+      onMouseDown: (e) => {
+        e.stopPropagation();
+      },
+      onTouchStart: (e) => {
+        e.stopPropagation();
+      },
+      onPointerDown: (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        const startSvgPt = toSvgCoords(e.clientX, e.clientY);
+        dragStateRef.current = {
+          key: nodeKey,
+          startSvgPt,
+          initialOffset: { x: offset.x, y: offset.y },
+        };
+        setDraggingKey(nodeKey);
+        try {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+        } catch {
+          // Ignore synthetic pointer capture failures
+        }
+      },
+      onPointerMove: (e) => {
+        if (!dragStateRef.current || dragStateRef.current.key !== nodeKey) return;
+        e.stopPropagation();
+        updateDragPosition(e.clientX, e.clientY);
+      },
+      onPointerUp: (e) => {
+        if (!dragStateRef.current || dragStateRef.current.key !== nodeKey) return;
+        e.stopPropagation();
+        try {
+          e.currentTarget.releasePointerCapture?.(e.pointerId);
+        } catch {
+          // Ignore synthetic pointer capture release failures
+        }
+        finishDrag();
+      },
+    };
+  };
+
+  const handleResetPositions = () => {
+    if (onResetNodeOffsets) {
+      onResetNodeOffsets();
+    } else {
+      setNodeOffsets({});
+    }
+  };
 
   const supplyPhase = mainFeedData.supplyPhase ?? (/^[34]P/.test(iga.poles || '') ? 'three' : 'single');
   const supplyVoltage = supplyPhase === 'three' ? 400 : 230;
@@ -229,18 +342,16 @@ export default function BoardVisualizer({
     t('mtd_col_usage'),
   ];
 
-  const handleCopyTsv = async () => {
-    const rows = buildMtdScheduleRows(rcdGroups, circuitData, dStrings.rcdShort);
-    const tsv = formatMtdScheduleTsv(rows, mtdHeaders);
+  const copyTextToClipboard = async (text) => {
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(tsv);
+        await navigator.clipboard.writeText(text);
       } else {
         throw new Error('Clipboard API unavailable');
       }
     } catch {
       const ta = document.createElement('textarea');
-      ta.value = tsv;
+      ta.value = text;
       ta.setAttribute('readonly', '');
       ta.style.position = 'fixed';
       ta.style.opacity = '0';
@@ -249,6 +360,12 @@ export default function BoardVisualizer({
       document.execCommand('copy');
       document.body.removeChild(ta);
     }
+  };
+
+  const handleCopyTsv = async () => {
+    const rows = buildMtdScheduleRows(rcdGroups, circuitData, dStrings.rcdShort);
+    const tsv = formatMtdScheduleTsv(rows, mtdHeaders);
+    await copyTextToClipboard(tsv);
     setCopiedTsv(true);
     setTimeout(() => setCopiedTsv(false), 2000);
   };
@@ -256,6 +373,66 @@ export default function BoardVisualizer({
   const handleDownloadCsv = () => {
     const rows = buildMtdScheduleRows(rcdGroups, circuitData, dStrings.rcdShort);
     downloadMtdScheduleCsv(rows, mtdHeaders, 'tabla_circuitos_mtd.csv');
+  };
+
+  const cieSummary = buildCieSummaryData({
+    selectedRegion,
+    metadataValues,
+    titleBlockData,
+    supplyPhase,
+    supplyVoltage,
+    conductorSpec,
+    mainFeedData,
+    installationMethod,
+    iga,
+    igaCurve,
+    igaBreakingKa,
+    spd,
+    rcdGroups,
+    pias,
+    circuitData,
+    diSummary,
+    complianceWarnings,
+    fvData,
+    showFvBranch,
+    rcdShortLabel: dStrings.rcdShort,
+  });
+
+  const handleCopyCie = async () => {
+    const text = formatCieSummaryText(cieSummary, {
+      title: t('cie_summary_title'),
+      holder: t('tb_holder_label'),
+      address: t('tb_address_label'),
+      cups: t('tb_cups_label'),
+      region: t('region_label').replace(/:$/, ''),
+      date: t('tb_date_label'),
+      installer: t('cie_installer_label'),
+      reg: t('cie_reg_label'),
+      supply: t('supply_type'),
+      supplyValue: supplyPhase === 'three' ? t('supply_three') : t('supply_single'),
+      maxPower: t('max_power_label'),
+      di: t('main_feed_title'),
+      diVdrop: t('di_vdrop_label'),
+      diIz: t('di_ampacity_label'),
+      cgp: t('cgp_fuse'),
+      iga: 'IGA',
+      icc: t('cie_icc_label'),
+      spd: t('cie_spd_label'),
+      spdNone: t('cie_spd_none'),
+      rcds: t('cie_rcds_label'),
+      earthing: t('pe_spec'),
+      circuits: t('cie_circuits_count'),
+      installedPower: t('cie_installed_power'),
+      fv: t('cie_fv_label'),
+      fvNone: t('cie_fv_none'),
+      compliance: t('cie_compliance_label'),
+      complianceValue: cieSummary.warningsCount === 0
+        ? t('cie_compliance_ok')
+        : t('cie_compliance_warnings', { count: cieSummary.warningsCount }),
+    });
+    await copyTextToClipboard(text);
+    setCopiedCie(true);
+    setTimeout(() => setCopiedCie(false), 2000);
   };
 
   const renderIecIcon = (icon, x, y, testId) => {
@@ -378,7 +555,14 @@ export default function BoardVisualizer({
             <span className="macro-label" style={{ marginBottom: '12px' }}>{t('main_feed_title')}</span>
             <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginTop: '8px' }}>
               <label htmlFor="supply-phase-select" style={LABEL_COL_STYLE}>
-                {t('supply_type')}
+                <span className="label-with-tooltip">
+                  <span>{t('supply_type')}</span>
+                  <RebtTooltip
+                    id="supply"
+                    reference="ITC-BT-15 · ITC-BT-19"
+                    text={t('tooltip_rebt_supply')}
+                  />
+                </span>
                 <select
                   id="supply-phase-select"
                   value={supplyPhase}
@@ -488,7 +672,14 @@ export default function BoardVisualizer({
               </label>
 
               <label htmlFor="earthing-system-select" style={LABEL_COL_STYLE}>
-                {t('earthing_system')}
+                <span className="label-with-tooltip">
+                  <span>{t('earthing_system')}</span>
+                  <RebtTooltip
+                    id="spd"
+                    reference="ITC-BT-23"
+                    text={t('tooltip_rebt_spd')}
+                  />
+                </span>
                 <select
                   id="earthing-system-select"
                   value={mainFeedData.earthingSystem}
@@ -502,7 +693,14 @@ export default function BoardVisualizer({
               </label>
 
               <label htmlFor="earth-resistance-input" style={LABEL_COL_STYLE}>
-                {t('earth_resistance')}
+                <span className="label-with-tooltip">
+                  <span>{t('earth_resistance')}</span>
+                  <RebtTooltip
+                    id="rcd"
+                    reference="ITC-BT-24 · ITC-BT-25"
+                    text={t('tooltip_rebt_rcd')}
+                  />
+                </span>
                 <input
                   id="earth-resistance-input"
                   type="text"
@@ -526,7 +724,14 @@ export default function BoardVisualizer({
               </label>
 
               <label htmlFor="iga-curve-select" style={LABEL_COL_STYLE}>
-                {t('iga_curve')}
+                <span className="label-with-tooltip">
+                  <span>{t('iga_curve')}</span>
+                  <RebtTooltip
+                    id="iga"
+                    reference="ITC-BT-17 · UNE-EN 60898"
+                    text={t('tooltip_rebt_iga')}
+                  />
+                </span>
                 <select
                   id="iga-curve-select"
                   value={igaCurve}
@@ -608,7 +813,16 @@ export default function BoardVisualizer({
                   <th scope="col" style={{ padding: '8px' }}>{t('col_cable')}</th>
                   <th scope="col" style={{ padding: '8px' }}>{t('col_tube')}</th>
                   <th scope="col" style={{ padding: '8px' }}>{t('col_length')}</th>
-                  <th scope="col" style={{ padding: '8px' }}>{t('col_vdrop')}</th>
+                  <th scope="col" style={{ padding: '8px' }}>
+                    <span className="label-with-tooltip">
+                      <span>{t('col_vdrop')}</span>
+                      <RebtTooltip
+                        id="vdrop"
+                        reference="ITC-BT-19"
+                        text={t('tooltip_rebt_vdrop')}
+                      />
+                    </span>
+                  </th>
                   <th scope="col" style={{ padding: '8px' }}>{t('col_actions')}</th>
                 </tr>
               </thead>
@@ -843,16 +1057,125 @@ export default function BoardVisualizer({
             )}
           </details>
 
+          {/* 4E. COLLAPSIBLE FICHA RESUMEN CIE DRAWER (collapsed by default, .no-print) */}
+          <details
+            className="diagram-editor-table no-print cie-summary-details"
+            data-testid="cie-summary-details"
+            open={cieOpen}
+            onToggle={(e) => setCieOpen(e.currentTarget.open)}
+          >
+            <summary className="mtd-schedule-summary" data-testid="cie-summary-toggle">
+              <span>{t('cie_summary_title')}</span>
+              <span className="mtd-schedule-count">
+                {cieSummary.maxPowerKw} · {cieSummary.circuitCount}
+              </span>
+            </summary>
+            {cieOpen && (
+              <div className="cie-summary-body" data-testid="cie-summary-body">
+                <div className="mtd-export-actions">
+                  <button
+                    type="button"
+                    className="macro-btn main-head-btn"
+                    data-testid="copy-cie-btn"
+                    onClick={handleCopyCie}
+                  >
+                    {copiedCie ? t('cie_copied_btn') : t('cie_copy_btn')}
+                  </button>
+                </div>
+
+                <div className="cie-sections-grid">
+                  <div className="cie-section-card">
+                    <h4 className="cie-section-heading">{t('cie_section_admin')}</h4>
+                    <dl className="cie-fields-list">
+                      <div><dt>{t('tb_holder_label')}</dt><dd>{cieSummary.holder || '—'}</dd></div>
+                      <div><dt>{t('tb_address_label')}</dt><dd>{cieSummary.address || '—'}</dd></div>
+                      <div><dt>{t('tb_cups_label')}</dt><dd>{cieSummary.cups || '—'}</dd></div>
+                      <div><dt>{t('region_label').replace(/:$/, '')}</dt><dd>{cieSummary.region || '—'}</dd></div>
+                      <div><dt>{t('tb_date_label')}</dt><dd>{cieSummary.date || '—'}</dd></div>
+                      <div><dt>{t('cie_installer_label')}</dt><dd>{cieSummary.installerName || '—'}</dd></div>
+                      <div><dt>{t('cie_reg_label')}</dt><dd>{cieSummary.installerReg || '—'}</dd></div>
+                    </dl>
+                  </div>
+
+                  <div className="cie-section-card">
+                    <h4 className="cie-section-heading">{t('cie_section_supply')}</h4>
+                    <dl className="cie-fields-list">
+                      <div><dt>{t('supply_type')}</dt><dd>{supplyPhase === 'three' ? t('supply_three') : t('supply_single')}</dd></div>
+                      <div><dt>{t('max_power_label')}</dt><dd>{cieSummary.maxPowerKw}</dd></div>
+                      <div><dt>{t('main_feed_conductor')}</dt><dd>{cieSummary.diSpec}</dd></div>
+                      <div><dt>{t('di_vdrop_label')}</dt><dd>{cieSummary.diVdrop}</dd></div>
+                      <div><dt>{t('di_ampacity_label')}</dt><dd>{cieSummary.diIz}</dd></div>
+                      <div><dt>{t('cgp_fuse')}</dt><dd>{cieSummary.cgpFuse}</dd></div>
+                    </dl>
+                  </div>
+
+                  <div className="cie-section-card">
+                    <h4 className="cie-section-heading">{t('cie_section_protections')}</h4>
+                    <dl className="cie-fields-list">
+                      <div><dt>IGA</dt><dd>{cieSummary.igaSpec}</dd></div>
+                      <div><dt>{t('cie_icc_label')}</dt><dd>{cieSummary.icc || '—'}</dd></div>
+                      <div><dt>{t('cie_spd_label')}</dt><dd>{cieSummary.spdSpec || t('cie_spd_none')}</dd></div>
+                      <div><dt>{t('cie_rcds_label')}</dt><dd>{cieSummary.rcdSummary || '—'}</dd></div>
+                      <div><dt>{t('pe_spec')}</dt><dd>{cieSummary.earthSpec}</dd></div>
+                    </dl>
+                  </div>
+
+                  <div className="cie-section-card">
+                    <h4 className="cie-section-heading">{t('cie_section_circuits')}</h4>
+                    <dl className="cie-fields-list">
+                      <div><dt>{t('cie_circuits_count')}</dt><dd>{cieSummary.circuitCount}</dd></div>
+                      <div>
+                        <dt>{t('cie_installed_power')}</dt>
+                        <dd>
+                          {cieSummary.totalInstalledWatts > 0
+                            ? `${cieSummary.totalInstalledWatts} W (${(cieSummary.totalInstalledWatts / 1000).toFixed(2)} kW)`
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div><dt>{t('cie_fv_label')}</dt><dd>{cieSummary.fvSpec || t('cie_fv_none')}</dd></div>
+                      <div>
+                        <dt>{t('cie_compliance_label')}</dt>
+                        <dd className={cieSummary.warningsCount === 0 ? 'cie-status-ok' : 'cie-status-warn'}>
+                          {cieSummary.warningsCount === 0
+                            ? t('cie_compliance_ok')
+                            : t('cie_compliance_warnings', { count: cieSummary.warningsCount })}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+                </div>
+              </div>
+            )}
+          </details>
+
           {/* 5. Crisp, High-Contrast SVG Drawing (Black/White for submission) */}
           <div style={{ background: '#ffffff', padding: '16px', borderRadius: '8px', boxShadow: 'inset 0 0 10px rgba(0,0,0,0.1)' }}>
-            <TransformWrapper minScale={0.25} maxScale={8} initialScale={1} centerOnInit wheel={{ step: 0.002 }} doubleClick={{ mode: 'reset' }}>
+            <TransformWrapper
+              minScale={0.25}
+              maxScale={8}
+              initialScale={1}
+              centerOnInit
+              wheel={{ step: 0.002 }}
+              doubleClick={{ mode: 'reset' }}
+              panning={{ excluded: ['svg-draggable-label'] }}
+            >
               {({ zoomIn, zoomOut, resetTransform }) => (
                 <>
                   <div className="diagram-zoom-controls" style={{ display: 'flex', gap: '8px', marginBottom: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
                     <button type="button" className="macro-btn" onClick={() => zoomIn()}>＋ {t('zoom_in')}</button>
                     <button type="button" className="macro-btn" onClick={() => zoomOut()}>－ {t('zoom_out')}</button>
                     <button type="button" className="macro-btn" onClick={() => resetTransform()}>⟲ {t('zoom_reset')}</button>
-                    <span style={{ fontSize: '0.75rem', color: '#6b7280' }}>{t('zoom_hint')}</span>
+                    <button
+                      type="button"
+                      className="macro-btn no-print"
+                      data-testid="reset-positions-btn"
+                      onClick={handleResetPositions}
+                    >
+                      ↺ {t('btn_reset_positions')}
+                    </button>
+                    <span style={{ fontSize: '0.75rem', color: '#6b7280' }}>
+                      {t('zoom_hint')} · {t('drag_labels_hint')}
+                    </span>
                   </div>
                   <TransformComponent wrapperStyle={{ width: '100%', height: '72vh', cursor: 'grab', background: '#ffffff', borderRadius: '6px', border: '1px solid rgba(0,0,0,0.08)' }}>
             <svg
@@ -874,18 +1197,21 @@ export default function BoardVisualizer({
                 <line x1={400} y1={24} x2={400} y2={90} />
               </g>
               {drawConductorSlashes(400, 48)}
-              <text x={385} y={24} fontSize="10" fontWeight="bold" textAnchor="end" fill="#000000">
-                CGP {mainFeedData.cgpFuse || '63A'} · kWh
-              </text>
-              <text x={415} y={40} fontSize="11" fontWeight="bold" fill="#000000">
-                {dStrings.diPrefix} ({conductorSpec}) mm² {mainFeedData.material}
-              </text>
-              <text x={415} y={55} fontSize="11" fill="#000000">
-                {mainFeedData.cableType} · L={mainFeedData.lengthMeters || '15'}m
-              </text>
-              <text x={415} y={70} fontSize="11" fill="#000000">
-                {dStrings.conduitPrefix}{mainFeedData.conduitDiameter}mm ({installationMethod})
-              </text>
+              <g {...getDraggableProps('di')}>
+                <rect x={412} y={26} width={215} height={50} fill="none" pointerEvents="all" className="svg-draggable-label" />
+                <text x={385} y={24} fontSize="10" fontWeight="bold" textAnchor="end" fill="#000000" className="svg-draggable-label">
+                  CGP {mainFeedData.cgpFuse || '63A'} · kWh
+                </text>
+                <text x={415} y={40} fontSize="11" fontWeight="bold" fill="#000000" className="svg-draggable-label">
+                  {dStrings.diPrefix} ({conductorSpec}) mm² {mainFeedData.material}
+                </text>
+                <text x={415} y={55} fontSize="11" fill="#000000" className="svg-draggable-label">
+                  {mainFeedData.cableType} · L={mainFeedData.lengthMeters || '15'}m
+                </text>
+                <text x={415} y={70} fontSize="11" fill="#000000" className="svg-draggable-label">
+                  {dStrings.conduitPrefix}{mainFeedData.conduitDiameter}mm ({installationMethod})
+                </text>
+              </g>
 
               {/* IGA SWITCH */}
               <g stroke="#000000" strokeWidth="2" fill="none">
@@ -898,13 +1224,16 @@ export default function BoardVisualizer({
                 <line x1={383} y1={108} x2={388} y2={108} strokeDasharray="2 2" />
                 <line x1={400} y1={130} x2={400} y2={180} />
               </g>
-              <text x={415} y={105} fontSize="11" fontWeight="bold" fill="#000000">{dStrings.igaLabel}</text>
-              <text x={415} y={120} fontSize="11" fill="#000000">
-                {iga.rating || '40A'} / {iga.poles || (supplyPhase === 'three' ? '4P' : '2P')}
-              </text>
-              <text x={415} y={133} fontSize="9.5" fill="#000000">
-                {igaCurve} · {igaBreakingKa}
-              </text>
+              <g {...getDraggableProps('iga')}>
+                <rect x={412} y={92} width={115} height={46} fill="none" pointerEvents="all" className="svg-draggable-label" />
+                <text x={415} y={105} fontSize="11" fontWeight="bold" fill="#000000" className="svg-draggable-label">{dStrings.igaLabel}</text>
+                <text x={415} y={120} fontSize="11" fill="#000000" className="svg-draggable-label">
+                  {iga.rating || '40A'} / {iga.poles || (supplyPhase === 'three' ? '4P' : '2P')}
+                </text>
+                <text x={415} y={133} fontSize="9.5" fill="#000000" className="svg-draggable-label">
+                  {igaCurve} · {igaBreakingKa}
+                </text>
+              </g>
 
               {/* SPD (Overvoltage Protector) + Earthing */}
               {spd && (
@@ -916,13 +1245,16 @@ export default function BoardVisualizer({
                     <line x1={515} y1={170} x2={515} y2={190} />
                   </g>
                   {drawGroundSymbol(515, 190)}
-                  <text x={540} y={156} fontSize="10" fill="#000000">{dStrings.spdLine1}</text>
-                  <text x={540} y={168} fontSize="10" fill="#000000">
-                    {spd.subtype ? `${dStrings.spdLine2} · ${spd.subtype}` : dStrings.spdLine2}
-                  </text>
-                  <text x={540} y={205} fontSize="9.5" fill="#000000">
-                    {mainFeedData.earthingSystem}{mainFeedData.earthResistance ? ` ${mainFeedData.earthResistance}Ω` : ''} · PE {mainFeedData.peSpec}
-                  </text>
+                  <g {...getDraggableProps('spd')}>
+                    <rect x={536} y={142} width={185} height={68} fill="none" pointerEvents="all" className="svg-draggable-label" />
+                    <text x={540} y={156} fontSize="10" fill="#000000" className="svg-draggable-label">{dStrings.spdLine1}</text>
+                    <text x={540} y={168} fontSize="10" fill="#000000" className="svg-draggable-label">
+                      {spd.subtype ? `${dStrings.spdLine2} · ${spd.subtype}` : dStrings.spdLine2}
+                    </text>
+                    <text x={540} y={205} fontSize="9.5" fill="#000000" className="svg-draggable-label">
+                      {mainFeedData.earthingSystem}{mainFeedData.earthResistance ? ` ${mainFeedData.earthResistance}Ω` : ''} · PE {mainFeedData.peSpec}
+                    </text>
+                  </g>
                 </>
               )}
 
@@ -996,8 +1328,11 @@ export default function BoardVisualizer({
                         <rect x={rcdX - 27} y={218} width={6} height={6} />
                         <line x1={rcdX} y1={260} x2={rcdX} y2={290} />
                       </g>
-                      <text x={rcdX + 15} y={232} fontSize="11" fontWeight="bold" fill="#000000">{rcdLabel}</text>
-                      <text x={rcdX + 15} y={247} fontSize="11" fill="#000000">{rcdDetail}</text>
+                      <g {...getDraggableProps(`rcd-${groupIdx}`)}>
+                        <rect x={rcdX + 12} y={219} width={130} height={34} fill="none" pointerEvents="all" className="svg-draggable-label" />
+                        <text x={rcdX + 15} y={232} fontSize="11" fontWeight="bold" fill="#000000" className="svg-draggable-label">{rcdLabel}</text>
+                        <text x={rcdX + 15} y={247} fontSize="11" fill="#000000" className="svg-draggable-label">{rcdDetail}</text>
+                      </g>
 
                       <line x1={startX} y1={290} x2={endX} y2={290} stroke="#000000" strokeWidth="4" />
 
@@ -1025,8 +1360,11 @@ export default function BoardVisualizer({
                               <line x1={cX} y1={360} x2={cX} y2={600} />
                             </g>
                             {drawConductorSlashes(cX, 420)}
-                            <text x={cX + 12} y={332} fontSize="11" fontWeight="bold" fill="#000000">{dStrings.piaLabel}</text>
-                            <text x={cX + 12} y={347} fontSize="11" fill="#000000">{piaDisplayRating}</text>
+                            <g {...getDraggableProps(`pia-${pia.id}`)} data-pia-index={globalIdx}>
+                              <rect x={cX + 9} y={319} width={92} height={34} fill="none" pointerEvents="all" className="svg-draggable-label" />
+                              <text x={cX + 12} y={332} fontSize="11" fontWeight="bold" fill="#000000" className="svg-draggable-label">{dStrings.piaLabel}</text>
+                              <text x={cX + 12} y={347} fontSize="11" fill="#000000" className="svg-draggable-label">{piaDisplayRating}</text>
+                            </g>
 
                             <text
                               x={cX - 8}

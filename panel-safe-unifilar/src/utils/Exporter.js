@@ -164,3 +164,168 @@ export function downloadMtdScheduleCsv(rows, headers, filename = 'tabla_circuito
   document.body.removeChild(link);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/**
+ * Builds structured CIE (Certificado de Instalación Eléctrica) legalization summary data.
+ */
+export function buildCieSummaryData({
+  selectedRegion = '',
+  metadataValues = {},
+  titleBlockData = {},
+  supplyPhase = 'single',
+  supplyVoltage = 230,
+  conductorSpec = '2x10',
+  mainFeedData = {},
+  installationMethod = 'B1',
+  iga = {},
+  igaCurve = 'C',
+  igaBreakingKa = '6kA',
+  spd = null,
+  rcdGroups = [],
+  pias = [],
+  circuitData = {},
+  diSummary = {},
+  complianceWarnings = [],
+  fvData = null,
+  showFvBranch = false,
+  rcdShortLabel = 'ID',
+}) {
+  const installerName =
+    metadataValues.installer_company
+    || metadataValues.company_name
+    || metadataValues.installer_name
+    || '';
+  const installerReg =
+    metadataValues.reg_number
+    || metadataValues.cert_number
+    || metadataValues.installer_id
+    || metadataValues.puds_code
+    || metadataValues.installer_license
+    || metadataValues.exp_number
+    || '';
+
+  const totalInstalledWatts = (pias || []).reduce((sum, pia) => {
+    const raw = circuitData[pia.id]?.power;
+    const num = Number.parseFloat(String(raw ?? '').replace(',', '.'));
+    return Number.isFinite(num) && num > 0 ? sum + num : sum;
+  }, 0);
+
+  const rcdLines = (rcdGroups || []).map((group, idx) => {
+    const isSi = group.rcd?.type?.toUpperCase() === 'RCD_SI' || group.rcd?.class === 'RCD_SI';
+    const sens = group.rcd?.sensitivity || '30mA';
+    const rating = group.rcd?.rating || '40A';
+    const baseDetail = rating.includes(sens) ? rating : `${rating} / ${sens}`;
+    const tags = [group.rcd?.rcdType, group.rcd?.selective ? 'S' : ''].filter(Boolean).join(' ');
+    const count = (group.children || []).length;
+    return `${rcdShortLabel} ${idx + 1}${isSi ? ' SI' : ''}: ${baseDetail}${tags ? ` (${tags})` : ''} [${count}]`;
+  });
+
+  const maxPowerKw = diSummary.maxPowerKw != null ? `${diSummary.maxPowerKw.toFixed(2)} kW` : '—';
+  const diVdrop = diSummary.vdropPercent != null
+    ? `${diSummary.vdropPercent.toFixed(2)}% / ${diSummary.vdropLimit.toFixed(1)}%`
+    : '—';
+  const diIz = diSummary.ampacityCorrectedAmps != null
+    ? `${diSummary.ampacityCorrectedAmps.toFixed(1)} A`
+    : '—';
+
+  const igaPoles = iga.poles || (supplyPhase === 'three' ? '4P' : '2P');
+  const igaSpec = `${iga.rating || '40A'} / ${igaPoles} · ${igaCurve} · ${igaBreakingKa}`;
+  const diSpec = `${conductorSpec} mm² ${mainFeedData.material || 'Cu'} · ${mainFeedData.cableType || 'RZ1-K (AS)'} · Ø${mainFeedData.conduitDiameter || '32'} mm · L=${mainFeedData.lengthMeters || '15'} m (${installationMethod})`;
+  const earthSpec = `${mainFeedData.earthingSystem || 'TT'}${mainFeedData.earthResistance ? ` · R=${mainFeedData.earthResistance} Ω` : ''} · PE ${mainFeedData.peSpec || '16mm² Cu / 3m'}`;
+  const spdSpec = spd ? (spd.subtype || 'Tipo 2 / Combinado') : null;
+  const fvSpec = showFvBranch
+    ? `${fvData?.target || 'FV1'}${fvData?.powerLabel ? ` · ${fvData.powerLabel}` : ''} (RD 244/2019)`
+    : null;
+
+  return {
+    holder: titleBlockData.holder || '',
+    address: titleBlockData.address || '',
+    cups: titleBlockData.cups || '',
+    region: selectedRegion || '',
+    date: titleBlockData.date || '',
+    installerName,
+    installerReg,
+    icc: metadataValues.icc || '',
+    supplyPhase,
+    supplyVoltage,
+    maxPowerKw,
+    diSpec,
+    diVdrop,
+    diIz,
+    cgpFuse: mainFeedData.cgpFuse || '63A',
+    igaSpec,
+    spdSpec,
+    rcdCount: rcdLines.length,
+    rcdSummary: rcdLines.join(' | '),
+    earthSpec,
+    circuitCount: (pias || []).length,
+    totalInstalledWatts,
+    fvSpec,
+    warningsCount: (complianceWarnings || []).length,
+  };
+}
+
+/**
+ * Formats CIE legalization summary into clean plain text ready to paste into Industria / CIE forms.
+ */
+export function formatCieSummaryText(summary, labels = {}) {
+  const L = {
+    title: labels.title || 'FICHA RESUMEN CIE (REBT)',
+    holder: labels.holder || 'Titular',
+    address: labels.address || 'Emplazamiento',
+    cups: labels.cups || 'CUPS',
+    region: labels.region || 'Comunidad Autónoma',
+    date: labels.date || 'Fecha',
+    installer: labels.installer || 'Empresa Instaladora',
+    reg: labels.reg || 'Nº Registro',
+    supply: labels.supply || 'Suministro',
+    supplyValue: labels.supplyValue || (summary.supplyPhase === 'three' ? 'Trifásico 400 V' : 'Monofásico 230 V'),
+    maxPower: labels.maxPower || 'Potencia Máx. Admisible',
+    di: labels.di || 'Derivación Individual (D.I.)',
+    diVdrop: labels.diVdrop || 'Caída de Tensión D.I.',
+    diIz: labels.diIz || 'Intensidad Admisible Iz',
+    cgp: labels.cgp || 'Fusible CGP',
+    iga: labels.iga || 'IGA',
+    icc: labels.icc || 'Icc Presunta',
+    spd: labels.spd || 'Sobretensiones (SPD)',
+    spdNone: labels.spdNone || 'No instalado',
+    rcds: labels.rcds || 'Diferenciales (RCD)',
+    earthing: labels.earthing || 'Puesta a Tierra',
+    circuits: labels.circuits || 'Circuitos',
+    installedPower: labels.installedPower || 'Potencia Instalada (suma)',
+    fv: labels.fv || 'Autoconsumo FV',
+    fvNone: labels.fvNone || 'No',
+    compliance: labels.compliance || 'Comprobación REBT',
+    complianceValue: labels.complianceValue || (summary.warningsCount === 0 ? 'OK (0 avisos)' : `${summary.warningsCount} avisos`),
+  };
+
+  const lines = [
+    `=== ${L.title} ===`,
+    `${L.holder}: ${summary.holder || '—'}`,
+    `${L.address}: ${summary.address || '—'}`,
+    `${L.cups}: ${summary.cups || '—'}`,
+    `${L.region}: ${summary.region || '—'}`,
+    `${L.date}: ${summary.date || '—'}`,
+    `${L.installer}: ${summary.installerName || '—'}`,
+    `${L.reg}: ${summary.installerReg || '—'}`,
+    '',
+    `${L.supply}: ${L.supplyValue}`,
+    `${L.maxPower}: ${summary.maxPowerKw}`,
+    `${L.di}: ${summary.diSpec}`,
+    `${L.diVdrop}: ${summary.diVdrop}`,
+    `${L.diIz}: ${summary.diIz}`,
+    `${L.cgp}: ${summary.cgpFuse}`,
+    '',
+    `${L.iga}: ${summary.igaSpec}`,
+    `${L.icc}: ${summary.icc || '—'}`,
+    `${L.spd}: ${summary.spdSpec || L.spdNone}`,
+    `${L.rcds}: ${summary.rcdSummary || '—'}`,
+    `${L.earthing}: ${summary.earthSpec}`,
+    '',
+    `${L.circuits}: ${summary.circuitCount}`,
+    `${L.installedPower}: ${summary.totalInstalledWatts > 0 ? `${summary.totalInstalledWatts} W (${(summary.totalInstalledWatts / 1000).toFixed(2)} kW)` : '—'}`,
+    `${L.fv}: ${summary.fvSpec || L.fvNone}`,
+    `${L.compliance}: ${L.complianceValue}`,
+  ];
+  return lines.join('\n');
+}
