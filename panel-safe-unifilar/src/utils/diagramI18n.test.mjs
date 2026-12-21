@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   DEFAULT_DIAGRAM_LANG,
+  DIAGRAM_STRINGS,
+  getIecIcon,
   resolveCircuitSpecs,
   resolveCircuitUsage,
 } from './diagramI18n.js';
@@ -70,4 +72,43 @@ test('explicit cable and tube from shorthand override defaults', () => {
   assert.equal(specs.power, '7360');
   assert.equal(specs.section, '10');
   assert.equal(specs.tube, '32');
+});
+
+test('expanded REBT catalog (FV1, M1, EM1, VE1) and FV labels resolve in es, en, fr', () => {
+  const cases = [
+    { target: 'FV1', es: 'Autoconsumo', en: 'Autoconsumption', fr: 'Autoconsommation' },
+    { target: 'M1', es: 'Motor', en: 'Motor', fr: 'Moteur' },
+    { target: 'EM1', es: 'Electrodoméstico multifunción', en: 'Multi-function appliance', fr: 'Appareil multifonction' },
+    { target: 'VE1', es: 'VE', en: 'EV', fr: 'VÉ' },
+  ];
+
+  for (const c of cases) {
+    const pia = { id: c.target, target: c.target, rating: '16A' };
+    assert.equal(resolveCircuitUsage(pia, 0, 'es', rebtDefaults), c.es);
+    assert.equal(resolveCircuitUsage(pia, 0, 'en', rebtDefaults), c.en);
+    assert.equal(resolveCircuitUsage(pia, 0, 'fr', rebtDefaults), c.fr);
+  }
+
+  assert.equal(DIAGRAM_STRINGS.es.fvLabel, 'Fotovoltaico');
+  assert.equal(DIAGRAM_STRINGS.en.fvLabel, 'Photovoltaic');
+  assert.equal(DIAGRAM_STRINGS.fr.fvLabel, 'Photovoltaïque');
+
+  const motorSpecs = resolveCircuitSpecs({ id: 'm1', target: 'M1', rating: '25A', poles: '3P+N' }, 0, 'es', rebtDefaults);
+  assert.equal(motorSpecs.voltage, '400');
+});
+
+test('getIecIcon maps circuit types and shape names to expected SVG shapes', () => {
+  assert.equal(getIecIcon('Iluminación', '#000').shape, 'rect');
+  assert.equal(getIecIcon('Tomas', '#000').shape, 'rect');
+  assert.equal(getIecIcon('Frío', '#000').shape, 'rect');
+  assert.equal(getIecIcon('Compresor', '#000').shape, 'circle');
+  assert.equal(getIecIcon('Motores', '#000').shape, 'circle');
+  assert.equal(getIecIcon('Calefacción', '#000').shape, 'circle');
+  assert.equal(getIecIcon('Tomacorriente', '#000').shape, 'circle');
+  assert.equal(getIecIcon('FV1', '#000').shape, 'triangle');
+  assert.equal(getIecIcon('Bidireccional', '#000').shape, 'triangle');
+  assert.equal(getIecIcon('VE1', '#000').shape, 'diamond');
+  assert.equal(getIecIcon('Ascensor', '#000').shape, 'diamond');
+  assert.equal(getIecIcon('Acondicionador', '#000').shape, 'pentagon');
+  assert.equal(getIecIcon('pentagon', '#123456').color, '#123456');
 });

@@ -65,9 +65,16 @@ function App() {
     return parseUnifilarText(textCode);
   }, [textCode]);
 
+  const [manualResetKey, setManualResetKey] = useState(0);
+
   // 3. EVENT HANDLERS
   const handleTextChange = (newValue) => {
     setTextCode(newValue);
+  };
+
+  const handleApplyTemplate = (templateCode) => {
+    setTextCode(templateCode);
+    setManualResetKey((k) => k + 1);
   };
 
   const handleRegionChange = (newRegion) => {
@@ -222,6 +229,7 @@ function App() {
             <Editor
               textCode={textCode}
               onTextChange={handleTextChange}
+              onApplyTemplate={handleApplyTemplate}
             />
           </div>
         </section>
@@ -231,6 +239,9 @@ function App() {
           <div className="panel-card visualizer-card">
             <BoardVisualizer
               parsedNodes={parsedNodes}
+              textCode={textCode}
+              onTextChange={handleTextChange}
+              manualResetKey={manualResetKey}
               selectedRegion={selectedRegion}
               metadataValues={metadataValues}
               titleBlockData={titleBlockData}

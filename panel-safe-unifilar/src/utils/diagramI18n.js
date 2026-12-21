@@ -15,6 +15,18 @@ export const DIAGRAM_STRINGS = {
     rcdShort: 'ID',
     piaLabel: 'PIA',
     earthConductor: 'TT',
+    fvBranchTitle: 'AUTOCONSUMO',
+    fvLabel: 'Fotovoltaico',
+    fvShort: 'FV',
+    fvBidirectional: 'Bidireccional (FV)',
+    fvRegulation: 'RD 244/2019',
+    loadLabels: {
+      FV: 'Fotovoltaico',
+      FV1: 'Autoconsumo',
+      M1: 'Motor',
+      EM1: 'Electrodoméstico multifunción',
+      VE1: 'VE',
+    },
     rowTitles: ['CONSUMOS', 'Pcal (W)', 'Un (V)', 'Sf (mm²)', 'Tubo (mm)', 'LONGITUD (m)'],
     legendTitle: 'LEYENDA (UNE-EN 60617)',
     legendIga: 'IGA (Int. Gral. Automático)',
@@ -60,6 +72,18 @@ export const DIAGRAM_STRINGS = {
     rcdShort: 'RCD',
     piaLabel: 'MCB',
     earthConductor: 'PE',
+    fvBranchTitle: 'AUTOCONSUMPTION',
+    fvLabel: 'Photovoltaic',
+    fvShort: 'PV',
+    fvBidirectional: 'Bidirectional (PV)',
+    fvRegulation: 'RD 244/2019',
+    loadLabels: {
+      FV: 'Photovoltaic',
+      FV1: 'Autoconsumption',
+      M1: 'Motor',
+      EM1: 'Multi-function appliance',
+      VE1: 'EV',
+    },
     rowTitles: ['LOAD / CIRCUIT', 'Pcalc (W)', 'Un (V)', 'Cs (mm²)', 'Conduit (mm)', 'LENGTH (m)'],
     legendTitle: 'LEGEND (IEC 60617)',
     legendIga: 'Main Breaker (IGA)',
@@ -105,6 +129,18 @@ export const DIAGRAM_STRINGS = {
     rcdShort: 'ID',
     piaLabel: 'Disj.',
     earthConductor: 'PE',
+    fvBranchTitle: 'AUTOCONSOMMATION',
+    fvLabel: 'Photovoltaïque',
+    fvShort: 'PV',
+    fvBidirectional: 'Bidirectionnel (PV)',
+    fvRegulation: 'RD 244/2019',
+    loadLabels: {
+      FV: 'Photovoltaïque',
+      FV1: 'Autoconsommation',
+      M1: 'Moteur',
+      EM1: 'Appareil multifonction',
+      VE1: 'VÉ',
+    },
     rowTitles: ['CIRCUITS / USAGES', 'Pcalc (W)', 'Un (V)', 'Section (mm²)', 'Conduit (mm)', 'LONGUEUR (m)'],
     legendTitle: 'LÉGENDE (CEI 60617)',
     legendIga: 'Disjoncteur Général (IGA)',
@@ -139,9 +175,87 @@ export const DIAGRAM_STRINGS = {
   },
 };
 
-const CANONICAL_REBT_RE = /^(C(?:13|[1-5]))(?:\s*\([^)]*\))?$/i;
-const AUX_REBT_RE = /^(C(?:13|[1-5]))_Aux_(\d+)$/i;
+const CANONICAL_REBT_RE = /^(C(?:1[0-3]|[1-9])|FV\d+|M\d+|EM\d+|VE\d+)(?:\s*\([^)]*\))?$/i;
+const AUX_REBT_RE = /^(C(?:1[0-3]|[1-9])|FV\d+|M\d+|EM\d+|VE\d+)_Aux_(\d+)$/i;
 const GENERIC_CIRCUIT_RE = /^(?:C\d+|C_Circuit_(\d+))$/i;
+
+/**
+ * Maps a circuit type, usage string, or explicit shape name to an IEC load icon shape:
+ *   - 'triangle': FV1, FV2, FV3, Bidireccional, solar / PV
+ *   - 'diamond':  VE1, VE2, C13, Ascensor, EV
+ *   - 'pentagon': Acondicionador, Aire acondicionado, C9
+ *   - 'circle':   M1, Compresor, Motores, Calefacción, C8, Tomacorriente
+ *   - 'rect':     Iluminación, Alumbrado, Tomas, Cocina, Lavadora, Cuartos, Frío, EM1, etc.
+ */
+export function resolveIecShape(circuitOrType) {
+  const raw = String(circuitOrType || '').trim();
+  const lower = raw.toLowerCase();
+
+  if (['rect', 'circle', 'triangle', 'diamond', 'pentagon'].includes(lower)) {
+    return lower;
+  }
+
+  if (/\b(?:fv\d*|pv\d*)\b|bidireccional|bidirection|fotovolt|photovolt|autoconsum|solar/i.test(lower)) {
+    return 'triangle';
+  }
+  if (/\b(?:ve\d*|c13|ev)\b|ascensor|elevator|veh[ií]culo|recarga|charger|recharge/i.test(lower)) {
+    return 'diamond';
+  }
+  if (/\bc9\b|acondicionador|aire\s+acond|air\s+cond|climat/i.test(lower)) {
+    return 'pentagon';
+  }
+  if (/\b(?:m\d+|c8)\b|compresor|compressor|motor|moteur|calefacci[oó]n|heating|chauffage|tomacorriente/i.test(lower)) {
+    return 'circle';
+  }
+  return 'rect';
+}
+
+/**
+ * Returns an SVG geometry descriptor for an IEC load icon centered at (0, 0).
+ * Accepts either a shape name ('rect' | 'circle' | 'triangle' | 'diamond' | 'pentagon')
+ * or a circuit code / load label (e.g. 'FV1', 'VE1', 'M1', 'Acondicionador').
+ */
+export function getIecIcon(shape, color = '#000000') {
+  const resolved = resolveIecShape(shape);
+  switch (resolved) {
+    case 'circle':
+      return {
+        shape: 'circle',
+        color,
+        tag: 'circle',
+        attrs: { cx: 0, cy: 0, r: 7, fill: '#ffffff', stroke: color, strokeWidth: 1.5 },
+      };
+    case 'triangle':
+      return {
+        shape: 'triangle',
+        color,
+        tag: 'polygon',
+        attrs: { points: '0,-8 8,6 -8,6', fill: '#ffffff', stroke: color, strokeWidth: 1.5 },
+      };
+    case 'diamond':
+      return {
+        shape: 'diamond',
+        color,
+        tag: 'polygon',
+        attrs: { points: '0,-8 8,0 0,8 -8,0', fill: '#ffffff', stroke: color, strokeWidth: 1.5 },
+      };
+    case 'pentagon':
+      return {
+        shape: 'pentagon',
+        color,
+        tag: 'polygon',
+        attrs: { points: '0,-8 8,-2 5,7 -5,7 -8,-2', fill: '#ffffff', stroke: color, strokeWidth: 1.5 },
+      };
+    case 'rect':
+    default:
+      return {
+        shape: 'rect',
+        color,
+        tag: 'rect',
+        attrs: { x: -7, y: -6, width: 14, height: 12, fill: '#ffffff', stroke: color, strokeWidth: 1.5 },
+      };
+  }
+}
 
 // A circuit with no rating written is taken as 16 A. A rating we have no
 // defaults for (40 A, 6 A...) returns null, so nothing is guessed for it.
@@ -182,13 +296,20 @@ export function resolveCircuitUsage(pia, idx, diagramLang, rebtConfig = {}, idx1
     if (known) {
       return known[`name_${lang}`] || known.name;
     }
+    if (strings.loadLabels && strings.loadLabels[code]) {
+      return strings.loadLabels[code];
+    }
   }
 
   const auxMatch = targetKey.match(AUX_REBT_RE);
   if (auxMatch) {
     const baseCode = auxMatch[1].toUpperCase();
     const auxNum = auxMatch[2];
-    const baseName = rebtConfig[baseCode]?.[`name_${lang}`] || rebtConfig[baseCode]?.name || strings.circuitPrefix;
+    const baseName =
+      rebtConfig[baseCode]?.[`name_${lang}`]
+      || rebtConfig[baseCode]?.name
+      || strings.loadLabels?.[baseCode]
+      || strings.circuitPrefix;
     return strings.auxTemplate(baseName, auxNum, baseCode);
   }
 
@@ -217,6 +338,7 @@ export function resolveCircuitSpecs(pia, idx, diagramLang, rebtConfig = {}, idx1
   let power = ampDefaults.power;
   let section = ampDefaults.section;
   let tube = ampDefaults.tube;
+  let voltage = /^[34]P/.test(pia.poles || '') ? '400' : '230';
 
   const canonicalMatch = targetKey.match(CANONICAL_REBT_RE);
   if (canonicalMatch) {
@@ -231,6 +353,9 @@ export function resolveCircuitSpecs(pia, idx, diagramLang, rebtConfig = {}, idx1
         power = known.power || power;
         section = known.cable ? known.cable.replace(/mm.*/i, '') : section;
         tube = known.tube ? known.tube.replace(/mm/i, '') : tube;
+        if (known.voltage && !pia.poles) {
+          voltage = String(known.voltage);
+        }
       }
     }
   }
@@ -246,7 +371,7 @@ export function resolveCircuitSpecs(pia, idx, diagramLang, rebtConfig = {}, idx1
     label,
     usage: resolveCircuitUsage(pia, idx, diagramLang, rebtConfig, idx16),
     power,
-    voltage: '230',
+    voltage,
     section,
     tube,
     length: pia.length || '15',

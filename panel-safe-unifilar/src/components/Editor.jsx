@@ -1,8 +1,9 @@
 import React from 'react';
 import rebtDefaults from '../config/rebt_defaults.json';
+import { STARTER_TEMPLATES } from '../config/starterTemplates';
 import { useLanguage } from '../i18n.jsx';
 
-export default function Editor({ textCode, onTextChange }) {
+export default function Editor({ textCode, onTextChange, onApplyTemplate }) {
   const { lang, t } = useLanguage();
 
   // Inject standard circuit shorthand line
@@ -10,7 +11,10 @@ export default function Editor({ textCode, onTextChange }) {
     const data = rebtDefaults[circuitKey];
     if (!data) return;
 
-    const macroLine = `[PIA:${data.mcb}:${data.cable}:${data.tube}] -> ${circuitKey}\n`;
+    const poles = data.poles ? `:${data.poles}` : '';
+    const cable = data.cable ? data.cable.replace(/mm²/i, 'mm') : '2.5mm';
+    const tube = data.tube ? `T${data.tube.replace(/mm/i, '')}` : 'T20';
+    const macroLine = `[PIA:${data.mcb}${poles}:${cable}:${tube}] -> ${circuitKey}\n`;
     onTextChange(textCode + (textCode.endsWith('\n') || textCode === '' ? '' : '\n') + macroLine);
   };
 
@@ -20,12 +24,40 @@ export default function Editor({ textCode, onTextChange }) {
     onTextChange(textCode + (textCode.endsWith('\n') || textCode === '' ? '' : '\n') + mainLine);
   };
 
+  // Replace entire board with a one-click REBT starter template
+  const applyStarterTemplate = (template) => {
+    if (onApplyTemplate) {
+      onApplyTemplate(template.code);
+    } else {
+      onTextChange(template.code);
+    }
+  };
+
   return (
     <div className="editor-container">
       <h3 className="editor-title">{t('editor_title')}</h3>
       <p className="editor-help-text">
         {t('editor_help')}
       </p>
+
+      {/* One-Click Starter Templates (Plantilla Base) */}
+      <div className="macros-section starter-templates-section" data-testid="starter-templates">
+        <span className="macro-label">{t('starter_templates_label')}</span>
+        <p className="starter-templates-hint">{t('starter_templates_hint')}</p>
+        <div className="macro-buttons">
+          {STARTER_TEMPLATES.map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              data-testid={`template-${tpl.id}`}
+              onClick={() => applyStarterTemplate(tpl)}
+              className="macro-btn template-btn"
+            >
+              {t(tpl.labelKey)}
+            </button>
+          ))}
+        </div>
+      </div>
 
       {/* Quick Autofill Buttons */}
       <div className="macros-section">
