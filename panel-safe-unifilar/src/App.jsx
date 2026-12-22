@@ -7,6 +7,7 @@ import { useLanguage } from './i18n.jsx';
 import {
   clearProjectStorage,
   createDefaultProject,
+  discardSavedProject,
   exportProjectToJsonFile,
   loadProjectFromStorage,
   saveProjectToStorage,
@@ -41,7 +42,15 @@ function App() {
   const [manualValues, setManualValues] = useState(initialLoad.project.manualValues);
   const [nodeOffsets, setNodeOffsets] = useState(initialLoad.project.nodeOffsets);
 
-  const [showRecoveryToast, setShowRecoveryToast] = useState(initialLoad.recovered);
+  const [pendingRestore, setPendingRestore] = useState(() => (
+    initialLoad.hasPendingRestore
+      ? {
+          project: initialLoad.pendingProject,
+          handoffCode: initialLoad.handoffCode,
+          handoffTs: initialLoad.handoffTs,
+        }
+      : null
+  ));
   const [importFeedback, setImportFeedback] = useState(null);
 
   const handoffMetaRef = useRef({
@@ -52,7 +61,7 @@ function App() {
   const skipNextSaveRef = useRef(false);
   const importInputRef = useRef(null);
 
-  // Auto-save full project state on any change after initial mount
+  // Auto-save full project state on any change after initial mount (pause while restore prompt is pending)
   useEffect(() => {
     if (!hasMountedRef.current) {
       hasMountedRef.current = true;
@@ -60,6 +69,9 @@ function App() {
     }
     if (skipNextSaveRef.current) {
       skipNextSaveRef.current = false;
+      return;
+    }
+    if (pendingRestore) {
       return;
     }
     saveProjectToStorage(
@@ -76,6 +88,7 @@ function App() {
       handoffMetaRef.current,
     );
   }, [
+    pendingRestore,
     textCode,
     selectedRegion,
     metadataValues,
@@ -92,20 +105,24 @@ function App() {
 
   // 3. EVENT HANDLERS
   const handleTextChange = (newValue) => {
+    setPendingRestore(null);
     setTextCode(newValue);
   };
 
   const handleApplyTemplate = (templateCode) => {
+    setPendingRestore(null);
     setTextCode(templateCode);
     setManualValues({});
     setNodeOffsets({});
   };
 
   const handleRegionChange = (newRegion) => {
+    setPendingRestore(null);
     setSelectedRegion(newRegion);
   };
 
   const handleMetadataChange = (key, value) => {
+    setPendingRestore(null);
     setMetadataValues((prev) => ({
       ...prev,
       [key]: value,
@@ -113,14 +130,51 @@ function App() {
   };
 
   const handleTitleBlockChange = (key, value) => {
+    setPendingRestore(null);
     setTitleBlockData((prev) => ({
       ...prev,
       [key]: value,
     }));
   };
 
+  const handleMainFeedDataChange = (updater) => {
+    setPendingRestore(null);
+    setMainFeedData(updater);
+  };
+
+  const handleManualValuesChange = (updater) => {
+    setPendingRestore(null);
+    setManualValues(updater);
+  };
+
+  const handleNodeOffsetsChange = (updater) => {
+    setPendingRestore(null);
+    setNodeOffsets(updater);
+  };
+
   const handleResetNodeOffsets = () => {
+    setPendingRestore(null);
     setNodeOffsets({});
+  };
+
+  const handleConfirmRestore = () => {
+    if (!pendingRestore) return;
+    const { project, handoffCode, handoffTs } = pendingRestore;
+    handoffMetaRef.current = { handoffCode, handoffTs };
+    setTextCode(project.textCode);
+    setSelectedRegion(project.selectedRegion);
+    setMetadataValues(project.metadataValues);
+    setTitleBlockData(project.titleBlockData);
+    setMainFeedData(project.mainFeedData);
+    setManualValues(project.manualValues);
+    setNodeOffsets(project.nodeOffsets);
+    setPendingRestore(null);
+  };
+
+  const handleDiscardRestore = () => {
+    skipNextSaveRef.current = true;
+    discardSavedProject(window.localStorage);
+    setPendingRestore(null);
   };
 
   const handleExportJson = () => {
@@ -163,7 +217,7 @@ function App() {
         setMainFeedData(project.mainFeedData);
         setManualValues(project.manualValues);
         setNodeOffsets(project.nodeOffsets);
-        setShowRecoveryToast(false);
+        setPendingRestore(null);
         setImportFeedback({ type: 'ok', text: t('import_json_success') });
       } catch {
         setImportFeedback({ type: 'error', text: t('import_json_error') });
@@ -184,7 +238,7 @@ function App() {
     setMainFeedData(fresh.mainFeedData);
     setManualValues(fresh.manualValues);
     setNodeOffsets(fresh.nodeOffsets);
-    setShowRecoveryToast(false);
+    setPendingRestore(null);
     setImportFeedback(null);
   };
 
@@ -234,19 +288,29 @@ function App() {
         {t('disclaimer')}
       </div>
 
-      {/* Browser persistence recovery toast (dismissible, hidden in print) */}
-      {showRecoveryToast && (
-        <div className="recovery-toast no-print" data-testid="recovery-toast" aria-live="polite">
-          <span>{t('project_recovered_toast')}</span>
-          <button
-            type="button"
-            className="recovery-toast-dismiss"
-            data-testid="recovery-toast-dismiss"
-            onClick={() => setShowRecoveryToast(false)}
-            aria-label={t('toast_dismiss')}
-          >
-            ✕ {t('toast_dismiss')}
-          </button>
+      {/* Browser persistence restore prompt (asks before restoring, hidden in print) */}
+      {pendingRestore && (
+        <div className="recovery-toast no-print" data-testid="recovery-toast" role="region" aria-live="polite">
+          <span>{t('project_restore_prompt')}</span>
+          <div className="recovery-toast-actions">
+            <button
+              type="button"
+              className="recovery-restore-btn"
+              data-testid="recovery-restore-btn"
+              onClick={handleConfirmRestore}
+            >
+              {t('btn_restore_project')}
+            </button>
+            <button
+              type="button"
+              className="recovery-toast-dismiss"
+              data-testid="recovery-toast-dismiss"
+              onClick={handleDiscardRestore}
+              aria-label={t('toast_dismiss')}
+            >
+              ✕ {t('toast_dismiss')}
+            </button>
+          </div>
         </div>
       )}
 
@@ -398,11 +462,11 @@ function App() {
               metadataValues={metadataValues}
               titleBlockData={titleBlockData}
               mainFeedData={mainFeedData}
-              onMainFeedDataChange={setMainFeedData}
+              onMainFeedDataChange={handleMainFeedDataChange}
               manualValues={manualValues}
-              onManualValuesChange={setManualValues}
+              onManualValuesChange={handleManualValuesChange}
               nodeOffsets={nodeOffsets}
-              onNodeOffsetsChange={setNodeOffsets}
+              onNodeOffsetsChange={handleNodeOffsetsChange}
               onResetNodeOffsets={handleResetNodeOffsets}
             />
 

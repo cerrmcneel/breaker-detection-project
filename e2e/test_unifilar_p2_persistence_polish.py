@@ -6,7 +6,6 @@ from playwright.sync_api import expect
 from test_unifilar_board import part
 from test_unifilar_language import unifilar_url  # noqa: F401  (pytest fixture)
 
-
 SAMPLE_P2_SHORTHAND = "\n".join([
     "[IGA:40A:2P] -> [SPD]",
     "[RCD:40A:30mA:2P:A]",
@@ -52,20 +51,21 @@ def test_project_autosave_recovery_toast_reset_and_json_roundtrip(page, unifilar
     assert saved["mainFeedData"]["lengthMeters"] == "22"
     assert saved["savedAt"]
 
-    # Reload page -> recovery toast appears and all edits persist
+    # Reload page -> restore prompt appears; edits are NOT applied until confirmed
     page.reload()
     page.wait_for_selector("svg[role='img']")
     toast = page.locator("[data-testid='recovery-toast']")
     expect(toast).to_be_visible()
-    expect(toast).to_contain_text("Proyecto recuperado del navegador")
+    expect(toast).to_contain_text("Hay un proyecto guardado en este navegador")
+    expect(page.locator("#tb-holder")).to_have_value("")
+
+    # Confirm restore -> all edits appear and prompt closes
+    page.locator("[data-testid='recovery-restore-btn']").click()
+    expect(toast).to_have_count(0)
     expect(page.locator("#tb-holder")).to_have_value("Elena Morales")
     expect(page.locator("#tb-cups")).to_have_value("ES0021000098765432ZZ")
     expect(page.locator("#di-length-input")).to_have_value("22")
     expect(page.locator("table tbody tr").first.locator("input").nth(0)).to_have_value("Iluminación LED Salón")
-
-    # Dismiss recovery toast
-    page.locator("[data-testid='recovery-toast-dismiss']").click()
-    expect(toast).to_have_count(0)
 
     # Export JSON
     with page.expect_download() as download_info:
@@ -78,10 +78,13 @@ def test_project_autosave_recovery_toast_reset_and_json_roundtrip(page, unifilar
     assert exported_data["titleBlockData"]["holder"] == "Elena Morales"
     assert exported_data["mainFeedData"]["lengthMeters"] == "22"
 
-    # Reset project clears storage and restores default blank holder
-    page.locator("[data-testid='reset-project-btn']").click()
+    # Reload again and Discard -> prompt closes, holder stays blank, and saved project key is removed
+    page.reload()
+    page.wait_for_selector("svg[role='img']")
+    expect(toast).to_be_visible()
+    page.locator("[data-testid='recovery-toast-dismiss']").click()
+    expect(toast).to_have_count(0)
     expect(page.locator("#tb-holder")).to_have_value("")
-    expect(page.locator("#di-length-input")).to_have_value("15")
     assert page.evaluate("() => localStorage.getItem('panelsafe_unifilar_project_v1')") is None
 
     # Import JSON restores the saved project
@@ -90,6 +93,12 @@ def test_project_autosave_recovery_toast_reset_and_json_roundtrip(page, unifilar
     expect(page.locator("#tb-cups")).to_have_value("ES0021000098765432ZZ")
     expect(page.locator("#di-length-input")).to_have_value("22")
     expect(page.locator("[data-testid='import-json-feedback']")).to_contain_text("JSON")
+
+    # Reset project clears storage and restores default blank holder
+    page.locator("[data-testid='reset-project-btn']").click()
+    expect(page.locator("#tb-holder")).to_have_value("")
+    expect(page.locator("#di-length-input")).to_have_value("15")
+    assert page.evaluate("() => localStorage.getItem('panelsafe_unifilar_project_v1')") is None
 
     # Fresh handoff from analysis.html (new panelsafe_unifilar_code) overrides old saved project
     fresh_code = "[IGA:25A:2P] -> [RCD:40A:30mA:2P]\n[PIA:10A:1.5mm:T18] -> C1"
@@ -106,13 +115,13 @@ def test_draggable_svg_labels_persist_and_reset(page, unifilar_url):  # noqa: F8
         expect(page.locator(f"[data-testid='{testid}']")).to_be_visible()
     expect(page.locator("[data-testid^='draggable-pia-']").first).to_be_visible()
 
-    # Drag IGA label group
-    iga_group = page.locator("[data-testid='draggable-iga']")
-    iga_group.scroll_into_view_if_needed()
-    expect(iga_group).to_have_attribute("data-offset-x", "0")
-    expect(iga_group).to_have_attribute("data-offset-y", "0")
+    # Drag RCD-0 label group (y=219..253, centered inside the 72vh TransformComponent viewport)
+    rcd_group = page.locator("[data-testid='draggable-rcd-0']")
+    rcd_group.scroll_into_view_if_needed()
+    expect(rcd_group).to_have_attribute("data-offset-x", "0")
+    expect(rcd_group).to_have_attribute("data-offset-y", "0")
 
-    box = iga_group.bounding_box()
+    box = rcd_group.bounding_box()
     assert box is not None
     start_x = box["x"] + box["width"] / 2
     start_y = box["y"] + box["height"] / 2
@@ -121,21 +130,26 @@ def test_draggable_svg_labels_persist_and_reset(page, unifilar_url):  # noqa: F8
     page.mouse.move(start_x + 45, start_y + 25, steps=6)
     page.mouse.up()
 
-    ox = int(iga_group.get_attribute("data-offset-x"))
-    oy = int(iga_group.get_attribute("data-offset-y"))
+    ox = int(rcd_group.get_attribute("data-offset-x"))
+    oy = int(rcd_group.get_attribute("data-offset-y"))
     assert abs(ox) > 10 and abs(oy) > 5, f"Expected non-zero drag offset, got ({ox}, {oy})"
 
-    # Offset persists across reload via localStorage
+    # Offset persists across reload via localStorage (restored when user confirms) and stays in print
     page.reload()
     page.wait_for_selector("svg[role='img']")
-    iga_after_reload = page.locator("[data-testid='draggable-iga']")
-    assert int(iga_after_reload.get_attribute("data-offset-x")) == ox
-    assert int(iga_after_reload.get_attribute("data-offset-y")) == oy
+    page.locator("[data-testid='recovery-restore-btn']").click()
+    rcd_after_reload = page.locator("[data-testid='draggable-rcd-0']")
+    assert int(rcd_after_reload.get_attribute("data-offset-x")) == ox
+    assert int(rcd_after_reload.get_attribute("data-offset-y")) == oy
+
+    page.emulate_media(media="print")
+    expect(rcd_after_reload).to_have_attribute("transform", f"translate({ox}, {oy})")
+    page.emulate_media(media="screen")
 
     # Reset positions button restores (0, 0)
     page.locator("[data-testid='reset-positions-btn']").click()
-    expect(iga_after_reload).to_have_attribute("data-offset-x", "0")
-    expect(iga_after_reload).to_have_attribute("data-offset-y", "0")
+    expect(rcd_after_reload).to_have_attribute("data-offset-x", "0")
+    expect(rcd_after_reload).to_have_attribute("data-offset-y", "0")
 
 
 def test_contextual_rebt_tooltips_accessible_and_trilingual(page, unifilar_url):  # noqa: F811

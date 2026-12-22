@@ -1004,13 +1004,38 @@ input:focus-visible + .output-lang-pill {
   animation: fadeIn 0.25s ease;
 }
 
+.recovery-toast-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.recovery-restore-btn {
+  background: #16a34a;
+  border: 1px solid #22c55e;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.recovery-restore-btn:hover {
+  background: #15803d;
+}
+
 .recovery-toast-dismiss {
   background: rgba(34, 197, 94, 0.16);
   border: 1px solid rgba(34, 197, 94, 0.4);
   color: #dcfce7;
   font-size: 0.75rem;
   font-weight: 600;
-  padding: 4px 10px;
+  min-height: 36px;
+  padding: 6px 12px;
   border-radius: 6px;
   cursor: pointer;
   white-space: nowrap;

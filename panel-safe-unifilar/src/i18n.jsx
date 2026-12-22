@@ -131,8 +131,9 @@ const translations = {
     output_lang_note: 'Spanish is selected by default for official REBT industry compliance.',
 
     // Phase 2: Persistence, Draggable SVG, REBT Tooltips & CIE Summary Drawer
-    project_recovered_toast: 'Project restored from browser storage',
-    toast_dismiss: 'Dismiss',
+    project_restore_prompt: 'A saved project was found in this browser. Would you like to restore it?',
+    btn_restore_project: 'Restore project',
+    toast_dismiss: 'Discard',
     project_actions_label: 'Project State & Backup:',
     btn_export_json: 'Export JSON',
     btn_import_json: 'Import JSON',
@@ -142,7 +143,7 @@ const translations = {
     btn_reset_positions: 'Reset positions',
     drag_labels_hint: 'Drag SVG labels to adjust layout',
 
-    tooltip_rebt_supply: 'Service entrance (D.I.) min section 6 mm² Cu (16 mm² Al) and max voltage drop: 0.5% centralized meters, 1.0% partial, 1.5% individual CPM (ITC-BT-15). Interior circuits max 3% lighting / 5% other uses (ITC-BT-19).',
+    tooltip_rebt_supply: 'Service entrance (D.I.) min section 6 mm² Cu (10 mm² Al) and max voltage drop: 0.5% centralized meters, 1.0% partial, 1.5% individual CPM (ITC-BT-15). Interior circuits max 3% lighting / 5% other uses (ITC-BT-19).',
     tooltip_rebt_vdrop: 'Maximum permissible interior voltage drop: 3% for lighting (and domestic circuits) and 5% for other uses from the origin of the interior installation (ITC-BT-19).',
     tooltip_rebt_iga: 'General automatic switch (IGA) provides overload and short-circuit protection. Domestic standard: Curve C (UNE-EN 60898) and breaking capacity Icu ≥ presumed Icc (min. 4.5 kA, typically 6 kA — ITC-BT-17).',
     tooltip_rebt_spd: 'Transient and permanent surge protection device (SPD Type 2 or combined) coordinated with earthing PE conductor to protect sensitive equipment (ITC-BT-23).',
@@ -285,8 +286,9 @@ const translations = {
     output_lang_note: 'Español seleccionado por defecto para cumplimiento oficial REBT / Industria.',
 
     // Phase 2: Persistence, Draggable SVG, REBT Tooltips & CIE Summary Drawer
-    project_recovered_toast: 'Proyecto recuperado del navegador',
-    toast_dismiss: 'Cerrar',
+    project_restore_prompt: 'Hay un proyecto guardado en este navegador. ¿Desea restaurarlo?',
+    btn_restore_project: 'Restaurar proyecto',
+    toast_dismiss: 'Descartar',
     project_actions_label: 'Proyecto y Copia de Seguridad:',
     btn_export_json: 'Exportar JSON',
     btn_import_json: 'Importar JSON',
@@ -296,7 +298,7 @@ const translations = {
     btn_reset_positions: 'Restablecer posiciones',
     drag_labels_hint: 'Arrastra etiquetas del SVG para ajustarlas',
 
-    tooltip_rebt_supply: 'Derivación Individual (D.I.): sección mínima 6 mm² Cu (16 mm² Al) y c.d.t. máxima del 0,5% (centralizado), 1,0% (parcial) o 1,5% (CPM individual) según ITC-BT-15. Circuitos interiores máx. 3% alumbrado / 5% otros usos (ITC-BT-19).',
+    tooltip_rebt_supply: 'Derivación Individual (D.I.): sección mínima 6 mm² Cu (10 mm² Al) y c.d.t. máxima del 0,5% (centralizado), 1,0% (parcial) o 1,5% (CPM individual) según ITC-BT-15. Circuitos interiores máx. 3% alumbrado / 5% otros usos (ITC-BT-19).',
     tooltip_rebt_vdrop: 'Caída de tensión máxima admisible en instalación interior: 3% para alumbrado (y circuitos en vivienda) y 5% para fuerza/otros usos desde el origen de la instalación (ITC-BT-19).',
     tooltip_rebt_iga: 'Interruptor General Automático (IGA) contra sobrecargas y cortocircuitos. Estándar doméstico: curva C (UNE-EN 60898) y poder de corte Icu ≥ Icc presunta (mín. 4,5 kA, habitual 6 kA — ITC-BT-17).',
     tooltip_rebt_spd: 'Protección contra sobretensiones transitorias y permanentes (SPD Tipo 2 o combinado) coordinada con la red de puesta a tierra PE para proteger receptores (ITC-BT-23).',
@@ -439,8 +441,9 @@ const translations = {
     output_lang_note: 'Espagnol sélectionné par défaut pour la conformité officielle REBT.',
 
     // Phase 2: Persistence, Draggable SVG, REBT Tooltips & CIE Summary Drawer
-    project_recovered_toast: 'Projet restauré depuis le navigateur',
-    toast_dismiss: 'Fermer',
+    project_restore_prompt: 'Un projet enregistré a été trouvé dans ce navigateur. Voulez-vous le restaurer ?',
+    btn_restore_project: 'Restaurer le projet',
+    toast_dismiss: 'Ignorer',
     project_actions_label: 'Projet et Sauvegarde :',
     btn_export_json: 'Exporter JSON',
     btn_import_json: 'Importer JSON',
@@ -450,7 +453,7 @@ const translations = {
     btn_reset_positions: 'Réinitialiser positions',
     drag_labels_hint: 'Faites glisser les étiquettes SVG pour ajuster',
 
-    tooltip_rebt_supply: 'Dérivation individuelle (D.I.) : section min. 6 mm² Cu (16 mm² Al) et chute de tension max. 0,5% (centralisé), 1,0% (partiel) ou 1,5% (CPM individuel) selon ITC-BT-15. Circuits intérieurs max. 3% éclairage / 5% autres usages (ITC-BT-19).',
+    tooltip_rebt_supply: 'Dérivation individuelle (D.I.) : section min. 6 mm² Cu (10 mm² Al) et chute de tension max. 0,5% (centralisé), 1,0% (partiel) ou 1,5% (CPM individuel) selon ITC-BT-15. Circuits intérieurs max. 3% éclairage / 5% autres usages (ITC-BT-19).',
     tooltip_rebt_vdrop: 'Chute de tension maximale admissible en installation intérieure : 3% pour éclairage (et circuits domestiques) et 5% pour autres usages depuis l’origine (ITC-BT-19).',
     tooltip_rebt_iga: 'Disjoncteur général automatique (IGA) contre surcharges et courts-circuits. Standard domestique : courbe C (UNE-EN 60898) et pouvoir de coupure Icu ≥ Icc présumée (min. 4,5 kA, usuel 6 kA — ITC-BT-17).',
     tooltip_rebt_spd: 'Parafoudre contre surtensions transitoires et permanentes (SPD Type 2 ou combiné) coordonné avec la mise à la terre PE (ITC-BT-23).',

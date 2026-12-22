@@ -210,8 +210,10 @@ export function loadProjectFromStorage(storage, partner = null) {
         );
         if (!isFreshHandoff) {
           return {
-            project: result.project,
-            recovered: true,
+            project: createDefaultProject(partner, handoffCode),
+            pendingProject: result.project,
+            hasPendingRestore: true,
+            recovered: false,
             handoffCode: handoffCode || result.handoffCode,
             handoffTs: handoffTs || result.handoffTs,
           };
@@ -224,10 +226,21 @@ export function loadProjectFromStorage(storage, partner = null) {
 
   return {
     project: createDefaultProject(partner, handoffCode),
+    pendingProject: null,
+    hasPendingRestore: false,
     recovered: false,
     handoffCode: handoffCode || null,
     handoffTs: handoffTs || null,
   };
+}
+
+export function discardSavedProject(storage) {
+  if (!storage) return;
+  try {
+    storage.removeItem(PROJECT_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export function saveProjectToStorage(storage, state, meta = {}) {

@@ -6,6 +6,7 @@ import {
   PROJECT_STORAGE_KEY,
   clearProjectStorage,
   createDefaultProject,
+  discardSavedProject,
   loadProjectFromStorage,
   sanitizeNodeOffsets,
   saveProjectToStorage,
@@ -79,7 +80,7 @@ test('validateAndNormalizeProject rejects malformed inputs', () => {
   assert.deepEqual(sanitizeNodeOffsets({ ok: { x: 10, y: -5 }, bad: { x: NaN, y: 1 } }), { ok: { x: 10, y: -5 } });
 });
 
-test('loadProjectFromStorage restores saved project and sets recovered=true', () => {
+test('loadProjectFromStorage stages saved project as pendingProject until confirmed', () => {
   const storage = createMemoryStorage();
   const state = {
     ...createDefaultProject(),
@@ -90,9 +91,14 @@ test('loadProjectFromStorage restores saved project and sets recovered=true', ()
   saveProjectToStorage(storage, state);
 
   const loaded = loadProjectFromStorage(storage);
-  assert.equal(loaded.recovered, true);
-  assert.equal(loaded.project.titleBlockData.holder, 'Carlos Ruiz');
-  assert.deepEqual(loaded.project.nodeOffsets, { iga: { x: 20, y: -15 } });
+  assert.equal(loaded.hasPendingRestore, true);
+  assert.equal(loaded.recovered, false);
+  assert.equal(loaded.project.titleBlockData.holder, '');
+  assert.equal(loaded.pendingProject.titleBlockData.holder, 'Carlos Ruiz');
+  assert.deepEqual(loaded.pendingProject.nodeOffsets, { iga: { x: 20, y: -15 } });
+
+  discardSavedProject(storage);
+  assert.equal(storage.getItem(PROJECT_STORAGE_KEY), null);
 });
 
 test('loadProjectFromStorage preserves fresh panelsafe_unifilar_code handoff from analysis.html', () => {
@@ -110,11 +116,12 @@ test('loadProjectFromStorage preserves fresh panelsafe_unifilar_code handoff fro
   storage.setItem(HANDOFF_TS_KEY, '2000');
 
   const loaded = loadProjectFromStorage(storage);
+  assert.equal(loaded.hasPendingRestore, false);
   assert.equal(loaded.recovered, false);
   assert.equal(loaded.project.textCode, newCode);
   assert.equal(loaded.project.titleBlockData.holder, '');
 
-  // After user edits and auto-saves with the same handoffCode/ts, reload recovers edits
+  // After user edits and auto-saves with the same handoffCode/ts, reload prompts to restore edits
   const edited = {
     ...loaded.project,
     titleBlockData: { ...loaded.project.titleBlockData, holder: 'New Client' },
@@ -122,8 +129,8 @@ test('loadProjectFromStorage preserves fresh panelsafe_unifilar_code handoff fro
   saveProjectToStorage(storage, edited, { handoffCode: newCode, handoffTs: '2000' });
 
   const reloaded = loadProjectFromStorage(storage);
-  assert.equal(reloaded.recovered, true);
-  assert.equal(reloaded.project.titleBlockData.holder, 'New Client');
+  assert.equal(reloaded.hasPendingRestore, true);
+  assert.equal(reloaded.pendingProject.titleBlockData.holder, 'New Client');
 });
 
 test('clearProjectStorage removes saved project and handoff keys', () => {
