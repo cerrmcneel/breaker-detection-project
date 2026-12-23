@@ -435,13 +435,50 @@ export default function BoardVisualizer({
     setTimeout(() => setCopiedCie(false), 2000);
   };
 
-  const renderIecIcon = (icon, x, y, testId) => {
-    const { tag, attrs, shape } = icon;
+  const renderLoadSymbol = (icon, cx, cy, testId) => {
+    const shape = icon?.shape || 'socket';
     return (
-      <g transform={`translate(${x}, ${y})`} data-testid={testId} data-shape={shape}>
-        {tag === 'circle' && <circle {...attrs} />}
-        {tag === 'rect' && <rect {...attrs} />}
-        {tag === 'polygon' && <polygon {...attrs} />}
+      <g transform={`translate(${cx}, ${cy})`} data-testid={testId} data-shape={shape}>
+        {shape === 'lighting' && (
+          <g>
+            <circle cx={0} cy={0} r={10.5} fill="#ffffff" stroke="#111827" strokeWidth="1.7" />
+            <line x1={-7.4} y1={-7.4} x2={7.4} y2={7.4} stroke="#111827" strokeWidth="1.6" />
+            <line x1={7.4} y1={-7.4} x2={-7.4} y2={7.4} stroke="#111827" strokeWidth="1.6" />
+          </g>
+        )}
+        {shape === 'socket' && (
+          <g>
+            <line x1={0} y1={-11} x2={0} y2={-6} stroke="#111827" strokeWidth="1.7" />
+            <path d="M -10 5 A 10 10 0 0 1 10 5" fill="#ffffff" stroke="#111827" strokeWidth="1.8" />
+            <circle cx={0} cy={5} r={1.8} fill="#111827" />
+          </g>
+        )}
+        {shape === 'motor' && (
+          <g>
+            <circle cx={0} cy={0} r={10.5} fill="#ffffff" stroke="#111827" strokeWidth="1.7" />
+            <text x={0} y={3.8} fontSize="10.5" fontWeight="bold" textAnchor="middle" fill="#111827">M</text>
+          </g>
+        )}
+        {shape === 'emergency' && (
+          <g>
+            <circle cx={0} cy={0} r={10.5} fill="#ffffff" stroke="#15803d" strokeWidth="1.8" />
+            <text x={0} y={3.8} fontSize="10.5" fontWeight="bold" textAnchor="middle" fill="#15803d">E</text>
+          </g>
+        )}
+        {shape === 'ev' && (
+          <g>
+            <circle cx={0} cy={0} r={10.5} fill="#ffffff" stroke="#1d4ed8" strokeWidth="1.8" />
+            <text x={0} y={3.2} fontSize="8.5" fontWeight="bold" textAnchor="middle" fill="#1d4ed8">VE</text>
+          </g>
+        )}
+        {shape === 'pv' && (
+          <g>
+            <rect x={-12} y={-8} width={24} height={16} rx={1.5} fill="#ffffff" stroke="#d97706" strokeWidth="1.8" />
+            <line x1={-4} y1={-8} x2={-4} y2={8} stroke="#d97706" strokeWidth="1.2" />
+            <line x1={4} y1={-8} x2={4} y2={8} stroke="#d97706" strokeWidth="1.2" />
+            <line x1={-12} y1={0} x2={12} y2={0} stroke="#d97706" strokeWidth="1.2" />
+          </g>
+        )}
       </g>
     );
   };
@@ -453,19 +490,113 @@ export default function BoardVisualizer({
   const svgWidth = Math.max(1000, tableXStart + totalPiasCount * colWidth + 50);
   const svgHeight = 930;
 
-  const drawConductorSlashes = (x, y) => (
-    <g stroke="#000000" strokeWidth="1.5">
-      <line x1={x - 6} y1={y - 3} x2={x + 6} y2={y + 3} />
-      <line x1={x - 6} y1={y} x2={x + 6} y2={y + 6} />
+  const drawConductorSlashes = (x, y, poles = 2) => {
+    const count = poles >= 4 ? 4 : poles >= 3 ? 3 : 2;
+    return (
+      <g stroke="#111827" strokeWidth="1.5">
+        {Array.from({ length: count }).map((_, idx) => {
+          const dy = (idx - (count - 1) / 2) * 3.5;
+          return <line key={idx} x1={x - 6} y1={y + dy - 3} x2={x + 6} y2={y + dy + 3} />;
+        })}
+      </g>
+    );
+  };
+
+  const drawGroundSymbol = (x, y, color = '#15803d') => (
+    <g stroke={color} strokeWidth="1.7" fill="none">
+      <line x1={x} y1={y} x2={x} y2={y + 10} />
+      <line x1={x - 10} y1={y + 10} x2={x + 10} y2={y + 10} />
+      <line x1={x - 6} y1={y + 14} x2={x + 6} y2={y + 14} />
+      <line x1={x - 2.5} y1={y + 18} x2={x + 2.5} y2={y + 18} />
     </g>
   );
 
-  const drawGroundSymbol = (x, y) => (
-    <g stroke="#000000" strokeWidth="1.5">
-      <line x1={x} y1={y} x2={x} y2={y + 12} />
-      <line x1={x - 10} y1={y + 12} x2={x + 10} y2={y + 12} />
-      <line x1={x - 6} y1={y + 15} x2={x + 6} y2={y + 15} />
-      <line x1={x - 2} y1={y + 18} x2={x + 2} y2={y + 18} />
+  const drawCgpSymbol = (x, y, isThreePhase = false) => {
+    const w = isThreePhase ? 34 : 20;
+    const h = 22;
+    const offsets = isThreePhase ? [-9, 0, 9] : [0];
+    return (
+      <g>
+        <rect x={x - w / 2} y={y - h / 2} width={w} height={h} rx={2} fill="#ffffff" stroke="#111827" strokeWidth="1.6" />
+        {offsets.map((dx, idx) => (
+          <g key={idx}>
+            <line x1={x + dx} y1={y - h / 2} x2={x + dx} y2={y + h / 2} stroke="#111827" strokeWidth="1.1" />
+            <rect x={x + dx - 2.5} y={y - 6} width={5} height={12} fill="#ffffff" stroke="#111827" strokeWidth="1.2" />
+          </g>
+        ))}
+      </g>
+    );
+  };
+
+  const drawMeterSymbol = (x, y, isBidir = false) => (
+    <g>
+      <circle cx={x} cy={y} r={12.5} fill="#ffffff" stroke={isBidir ? '#d97706' : '#111827'} strokeWidth="1.7" />
+      <text x={x} y={y + 3.2} fontSize="8.5" fontWeight="bold" textAnchor="middle" fill={isBidir ? '#b45309' : '#111827'}>
+        {isBidir ? '⇄kWh' : 'kWh'}
+      </text>
+    </g>
+  );
+
+  const drawEnclosedBreaker = (x, y, { poles = 2, kind = 'pia', selective = false } = {}) => {
+    const w = poles >= 3 ? 36 : 26;
+    const h = 34;
+    const bladeCount = poles >= 4 ? 4 : poles === 3 ? 3 : 2;
+    const span = w - 12;
+    const step = bladeCount > 1 ? span / (bladeCount - 1) : 0;
+    const startBx = x - span / 2;
+
+    return (
+      <g>
+        {kind === 'rcd' && selective && (
+          <text x={x - w / 2 - 11} y={y + 21} fontSize="11" fontWeight="bold" fill="#dc2626">S</text>
+        )}
+        <rect x={x - w / 2} y={y} width={w} height={h} rx={2} fill="#ffffff" stroke="#111827" strokeWidth="1.7" />
+        <line x1={x - w / 2 + 4} y1={y + 15} x2={x + w / 2 - 4} y2={y + 15} stroke="#6b7280" strokeWidth="1" strokeDasharray="2 2" />
+        {Array.from({ length: bladeCount }).map((_, idx) => {
+          const bx = startBx + idx * step;
+          return (
+            <g key={idx} stroke="#111827" strokeWidth="1.5" strokeLinecap="round">
+              <line x1={bx + 2} y1={y + 6} x2={bx - 3} y2={y + 21} />
+              <line x1={bx - 3} y1={y + 21} x2={bx - 3} y2={y + 26} />
+              {kind === 'iga' && (
+                <>
+                  <line x1={bx - 2} y1={y + 8} x2={bx + 2} y2={y + 12} strokeWidth="1.1" />
+                  <line x1={bx + 2} y1={y + 8} x2={bx - 2} y2={y + 12} strokeWidth="1.1" />
+                </>
+              )}
+            </g>
+          );
+        })}
+        {(kind === 'iga' || kind === 'pia') && (
+          <rect
+            x={x - w / 2 + 3}
+            y={y + h - 6}
+            width={w - 6}
+            height={3.2}
+            fill={kind === 'iga' ? '#111827' : '#dc2626'}
+            rx={0.5}
+          />
+        )}
+        {kind === 'rcd' && (
+          <path
+            d={`M ${x - 11} ${y + h + 3} A 11 6 0 0 0 ${x + 11} ${y + h + 3}`}
+            fill="none"
+            stroke="#0284c7"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+          />
+        )}
+      </g>
+    );
+  };
+
+  const drawSpdSymbol = (x, y) => (
+    <g>
+      <rect x={x - 12} y={y} width={24} height={28} rx={2} fill="#ffffff" stroke="#dc2626" strokeWidth="1.8" />
+      <polygon
+        points={`${x + 2},${y + 4} ${x - 5},${y + 15} ${x + 1},${y + 15} ${x - 2},${y + 24} ${x + 6},${y + 13} ${x},${y + 13}`}
+        fill="#dc2626"
+      />
     </g>
   );
 
@@ -489,7 +620,7 @@ export default function BoardVisualizer({
     || metadataValues.puds_code || metadataValues.installer_license || metadataValues.exp_number || '';
   const showTitleBlock = titleBlockData.showTitleBlock !== false;
   const showLegend = titleBlockData.showLegend !== false;
-  const titleBlockX = Math.max(440, svgWidth - 550);
+  const titleBlockX = Math.max(480, svgWidth - 520);
   const titleBlockW = svgWidth - 10 - titleBlockX;
 
   return (
@@ -551,7 +682,7 @@ export default function BoardVisualizer({
         <div className="diagram-stack" style={{ display: 'flex', flexDirection: 'column', gap: '20px', background: '#1c1924', padding: '20px', borderRadius: '12px', border: '1px solid rgba(145, 55, 175, 0.2)' }}>
 
           {/* 4A. MAIN FEED / D.I. & HEADER ENVELOPE CONTROLS */}
-          <div className="diagram-editor-table" style={{ overflowX: 'auto', background: '#100e16', padding: '16px', borderRadius: '8px' }}>
+          <div className="diagram-editor-table" style={{ background: '#100e16', padding: '16px', borderRadius: '8px' }}>
             <span className="macro-label" style={{ marginBottom: '12px' }}>{t('main_feed_title')}</span>
             <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginTop: '8px' }}>
               <label htmlFor="supply-phase-select" style={LABEL_COL_STYLE}>
@@ -1153,7 +1284,7 @@ export default function BoardVisualizer({
             <TransformWrapper
               minScale={0.25}
               maxScale={8}
-              initialScale={1}
+              initialScale={0.68}
               centerOnInit
               wheel={{ step: 0.002 }}
               doubleClick={{ mode: 'reset' }}
@@ -1186,51 +1317,42 @@ export default function BoardVisualizer({
               width={svgWidth}
               height={svgHeight}
               viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-              style={{ display: 'block', background: '#ffffff', fontFamily: 'Courier, monospaced', userSelect: 'none' }}
+              style={{ display: 'block', background: '#ffffff', fontFamily: 'Inter, "Segoe UI", Arial, sans-serif', userSelect: 'none' }}
             >
               {/* White background card block */}
               <rect width="100%" height="100%" fill="#ffffff" />
 
               {/* 5A. MAIN INCOMING HEAD (CGP / kWh / D.I.) */}
-              <g stroke="#000000" strokeWidth="2" fill="none">
-                <circle cx={400} cy={24} r={4} fill="#000000" />
-                <line x1={400} y1={24} x2={400} y2={90} />
-              </g>
-              {drawConductorSlashes(400, 48)}
+              <line x1={400} y1={10} x2={400} y2={94} stroke="#111827" strokeWidth="2" />
+              {drawCgpSymbol(400, 21, supplyPhase === 'three')}
+              {drawMeterSymbol(400, 50, showFvBranch)}
+              {drawConductorSlashes(400, 76, supplyPhase === 'three' ? 4 : 2)}
               <g {...getDraggableProps('di')}>
-                <rect x={412} y={26} width={215} height={50} fill="none" pointerEvents="all" className="svg-draggable-label" />
-                <text x={385} y={24} fontSize="10" fontWeight="bold" textAnchor="end" fill="#000000" className="svg-draggable-label">
-                  CGP {mainFeedData.cgpFuse || '63A'} · kWh
+                <rect x={416} y={24} width={220} height={60} fill="none" pointerEvents="all" className="svg-draggable-label" />
+                <text x={378} y={24} fontSize="10" fontWeight="bold" textAnchor="end" fill="#111827" className="svg-draggable-label">
+                  CGP {mainFeedData.cgpFuse || '63A'}
                 </text>
-                <text x={415} y={40} fontSize="11" fontWeight="bold" fill="#000000" className="svg-draggable-label">
+                <text x={422} y={42} fontSize="11" fontWeight="bold" fill="#111827" className="svg-draggable-label">
                   {dStrings.diPrefix} ({conductorSpec}) mm² {mainFeedData.material}
                 </text>
-                <text x={415} y={55} fontSize="11" fill="#000000" className="svg-draggable-label">
+                <text x={422} y={57} fontSize="10.5" fill="#374151" className="svg-draggable-label">
                   {mainFeedData.cableType} · L={mainFeedData.lengthMeters || '15'}m
                 </text>
-                <text x={415} y={70} fontSize="11" fill="#000000" className="svg-draggable-label">
+                <text x={422} y={72} fontSize="10.5" fill="#374151" className="svg-draggable-label">
                   {dStrings.conduitPrefix}{mainFeedData.conduitDiameter}mm ({installationMethod})
                 </text>
               </g>
 
-              {/* IGA SWITCH */}
-              <g stroke="#000000" strokeWidth="2" fill="none">
-                <circle cx={400} cy={90} r={3} fill="#000000" />
-                <circle cx={400} cy={130} r={3} />
-                <line x1={400} y1={90} x2={385} y2={125} />
-                <line x1={394} y1={110} x2={388} y2={116} />
-                <line x1={388} y1={110} x2={394} y2={116} />
-                <rect x={377} y={105} width={6} height={6} />
-                <line x1={383} y1={108} x2={388} y2={108} strokeDasharray="2 2" />
-                <line x1={400} y1={130} x2={400} y2={180} />
-              </g>
+              {/* IGA SWITCH (Enclosed Breaker) */}
+              <line x1={400} y1={128} x2={400} y2={180} stroke="#111827" strokeWidth="2" />
+              {drawEnclosedBreaker(400, 94, { poles: supplyPhase === 'three' ? 4 : 2, kind: 'iga' })}
               <g {...getDraggableProps('iga')}>
-                <rect x={412} y={92} width={115} height={46} fill="none" pointerEvents="all" className="svg-draggable-label" />
-                <text x={415} y={105} fontSize="11" fontWeight="bold" fill="#000000" className="svg-draggable-label">{dStrings.igaLabel}</text>
-                <text x={415} y={120} fontSize="11" fill="#000000" className="svg-draggable-label">
+                <rect x={420} y={92} width={125} height={46} fill="none" pointerEvents="all" className="svg-draggable-label" />
+                <text x={426} y={105} fontSize="11" fontWeight="bold" fill="#111827" className="svg-draggable-label">{dStrings.igaLabel}</text>
+                <text x={426} y={120} fontSize="11" fill="#111827" className="svg-draggable-label">
                   {iga.rating || '40A'} / {iga.poles || (supplyPhase === 'three' ? '4P' : '2P')}
                 </text>
-                <text x={415} y={133} fontSize="9.5" fill="#000000" className="svg-draggable-label">
+                <text x={426} y={133} fontSize="9.5" fill="#374151" className="svg-draggable-label">
                   {igaCurve} · {igaBreakingKa}
                 </text>
               </g>
@@ -1238,20 +1360,17 @@ export default function BoardVisualizer({
               {/* SPD (Overvoltage Protector) + Earthing */}
               {spd && (
                 <>
-                  <g stroke="#000000" strokeWidth="2" fill="none">
-                    <line x1={400} y1={155} x2={500} y2={155} />
-                    <rect x={500} y={140} width={30} height={30} />
-                    <line x1={500} y1={170} x2={530} y2={140} />
-                    <line x1={515} y1={170} x2={515} y2={190} />
-                  </g>
-                  {drawGroundSymbol(515, 190)}
+                  <line x1={400} y1={154} x2={502} y2={154} stroke="#111827" strokeWidth="2" />
+                  <line x1={514} y1={168} x2={514} y2={188} stroke="#15803d" strokeWidth="1.8" strokeDasharray="3 2" />
+                  {drawSpdSymbol(514, 140)}
+                  {drawGroundSymbol(514, 188, '#15803d')}
                   <g {...getDraggableProps('spd')}>
-                    <rect x={536} y={142} width={185} height={68} fill="none" pointerEvents="all" className="svg-draggable-label" />
-                    <text x={540} y={156} fontSize="10" fill="#000000" className="svg-draggable-label">{dStrings.spdLine1}</text>
-                    <text x={540} y={168} fontSize="10" fill="#000000" className="svg-draggable-label">
+                    <rect x={532} y={140} width={190} height={68} fill="none" pointerEvents="all" className="svg-draggable-label" />
+                    <text x={536} y={154} fontSize="10" fontWeight="bold" fill="#dc2626" className="svg-draggable-label">{dStrings.spdLine1}</text>
+                    <text x={536} y={167} fontSize="10" fill="#111827" className="svg-draggable-label">
                       {spd.subtype ? `${dStrings.spdLine2} · ${spd.subtype}` : dStrings.spdLine2}
                     </text>
-                    <text x={540} y={205} fontSize="9.5" fill="#000000" className="svg-draggable-label">
+                    <text x={536} y={204} fontSize="9.5" fill="#15803d" className="svg-draggable-label">
                       {mainFeedData.earthingSystem}{mainFeedData.earthResistance ? ` ${mainFeedData.earthResistance}Ω` : ''} · PE {mainFeedData.peSpec}
                     </text>
                   </g>
@@ -1261,28 +1380,25 @@ export default function BoardVisualizer({
               {/* 5A-FV. LEFT-SIDE AUTOCONSUMO SOLAR PV BRANCH (x = 95) */}
               {showFvBranch && (
                 <g data-testid="svg-fv-branch">
-                  <text x={95} y={24} fontSize="10" fontWeight="bold" textAnchor="middle" fill="#000000">
+                  <text x={95} y={24} fontSize="10" fontWeight="bold" textAnchor="middle" fill="#d97706">
                     {dStrings.fvBranchTitle}
                   </text>
-                  <text x={95} y={38} fontSize="9.5" textAnchor="middle" fill="#000000">
+                  <text x={95} y={38} fontSize="9.5" textAnchor="middle" fill="#374151">
                     {dStrings.fvLabel}{fvData?.powerLabel ? ` · ${fvData.powerLabel}` : ''}
                   </text>
-                  <line x1={95} y1={66} x2={95} y2={180} stroke="#000000" strokeWidth="2" />
-                  <circle cx={95} cy={180} r={4} fill="#000000" />
-                  {renderIecIcon(getIecIcon('triangle', '#000000'), 95, 58, 'svg-fv-icon')}
-                  <text x={110} y={62} fontSize="10" fontWeight="bold" fill="#000000">
+                  <line x1={95} y1={68} x2={95} y2={180} stroke="#d97706" strokeWidth="2.2" />
+                  <circle cx={95} cy={180} r={4} fill="#d97706" />
+                  {renderLoadSymbol(getIecIcon('pv', '#d97706'), 95, 58, 'svg-fv-icon')}
+                  <text x={114} y={62} fontSize="10" fontWeight="bold" fill="#111827">
                     {fvData?.target || 'FV1'} ({dStrings.fvShort})
                   </text>
                   {fvData && (
                     <g data-testid="svg-fv-bidirectional">
-                      <rect x={75} y={92} width={40} height={24} fill="#ffffff" stroke="#000000" strokeWidth="1.5" />
-                      <text x={95} y={108} fontSize="9" fontWeight="bold" textAnchor="middle" fill="#000000">
-                        ⇄ kWh
-                      </text>
-                      <text x={122} y={103} fontSize="9.5" fontWeight="bold" fill="#000000">
+                      {drawEnclosedBreaker(95, 86, { poles: 2, kind: 'pia' })}
+                      <text x={116} y={101} fontSize="9.5" fontWeight="bold" fill="#111827">
                         {dStrings.fvBidirectional}
                       </text>
-                      <text x={122} y={116} fontSize="9" fill="#000000">
+                      <text x={116} y={115} fontSize="9" fill="#374151">
                         {dStrings.fvRegulation}{fvData.rating ? ` · ${fvData.rating}` : ''}
                       </text>
                     </g>
@@ -1317,24 +1433,20 @@ export default function BoardVisualizer({
 
                   return (
                     <g key={groupIdx}>
-                      <line x1={rcdX} y1={180} x2={rcdX} y2={220} stroke="#000000" strokeWidth="2" />
-
-                      <g stroke="#000000" strokeWidth="2" fill="none">
-                        <circle cx={rcdX} cy={220} r={3} fill="#000000" />
-                        <circle cx={rcdX} cy={260} r={3} />
-                        <line x1={rcdX} y1={220} x2={rcdX - 15} y2={255} />
-                        <ellipse cx={rcdX} cy={240} rx={12} ry={6} />
-                        <path d={`M ${rcdX - 12} 240 C ${rcdX - 25} 240, ${rcdX - 25} 220, ${rcdX - 15} 225`} />
-                        <rect x={rcdX - 27} y={218} width={6} height={6} />
-                        <line x1={rcdX} y1={260} x2={rcdX} y2={290} />
-                      </g>
+                      <line x1={rcdX} y1={180} x2={rcdX} y2={212} stroke="#111827" strokeWidth="2" />
+                      <line x1={rcdX} y1={246} x2={rcdX} y2={290} stroke="#111827" strokeWidth="2" />
+                      {drawEnclosedBreaker(rcdX, 212, {
+                        poles: /^[34]P/.test(group.rcd.poles || '') ? 4 : 2,
+                        kind: 'rcd',
+                        selective: group.rcd.selective,
+                      })}
                       <g {...getDraggableProps(`rcd-${groupIdx}`)}>
-                        <rect x={rcdX + 12} y={219} width={130} height={34} fill="none" pointerEvents="all" className="svg-draggable-label" />
-                        <text x={rcdX + 15} y={232} fontSize="11" fontWeight="bold" fill="#000000" className="svg-draggable-label">{rcdLabel}</text>
-                        <text x={rcdX + 15} y={247} fontSize="11" fill="#000000" className="svg-draggable-label">{rcdDetail}</text>
+                        <rect x={rcdX + 20} y={214} width={135} height={36} fill="none" pointerEvents="all" className="svg-draggable-label" />
+                        <text x={rcdX + 24} y={228} fontSize="11" fontWeight="bold" fill="#111827" className="svg-draggable-label">{rcdLabel}</text>
+                        <text x={rcdX + 24} y={243} fontSize="10.5" fill="#374151" className="svg-draggable-label">{rcdDetail}</text>
                       </g>
 
-                      <line x1={startX} y1={290} x2={endX} y2={290} stroke="#000000" strokeWidth="4" />
+                      <line x1={startX} y1={290} x2={endX} y2={290} stroke="#111827" strokeWidth="4" />
 
                       {group.children.map((pia) => {
                         const globalIdx = pias.indexOf(pia);
@@ -1347,47 +1459,37 @@ export default function BoardVisualizer({
 
                         return (
                           <g key={pia.id}>
-                            <line x1={cX} y1={290} x2={cX} y2={320} stroke="#000000" strokeWidth="2" />
-
-                            <g stroke="#000000" strokeWidth="2" fill="none">
-                              <circle cx={cX} cy={320} r={3} fill="#000000" />
-                              <circle cx={cX} cy={360} r={3} />
-                              <line x1={cX} y1={320} x2={cX - 15} y2={355} />
-                              <line x1={cX - 11} y1={340} x2={cX - 5} y2={346} />
-                              <line x1={cX - 5} y1={340} x2={cX - 11} y2={346} />
-                              <rect x={cX - 23} y={335} width={6} height={6} />
-                              <line x1={cX - 17} y1={338} x2={cX - 11} y2={338} strokeDasharray="2 2" />
-                              <line x1={cX} y1={360} x2={cX} y2={600} />
-                            </g>
-                            {drawConductorSlashes(cX, 420)}
+                            <line x1={cX} y1={290} x2={cX} y2={316} stroke="#111827" strokeWidth="2" />
+                            <line x1={cX} y1={350} x2={cX} y2={556} stroke="#111827" strokeWidth="2" />
+                            <line x1={cX} y1={580} x2={cX} y2={600} stroke="#111827" strokeWidth="1.8" />
+                            {drawEnclosedBreaker(cX, 316, { poles: polesCount, kind: 'pia' })}
+                            {drawConductorSlashes(cX, 392, polesCount)}
                             <g {...getDraggableProps(`pia-${pia.id}`)} data-pia-index={globalIdx}>
-                              <rect x={cX + 9} y={319} width={92} height={34} fill="none" pointerEvents="all" className="svg-draggable-label" />
-                              <text x={cX + 12} y={332} fontSize="11" fontWeight="bold" fill="#000000" className="svg-draggable-label">{dStrings.piaLabel}</text>
-                              <text x={cX + 12} y={347} fontSize="11" fill="#000000" className="svg-draggable-label">{piaDisplayRating}</text>
+                              <rect x={cX + 16} y={316} width={96} height={36} fill="none" pointerEvents="all" className="svg-draggable-label" />
+                              <text x={cX + 20} y={330} fontSize="11" fontWeight="bold" fill="#111827" className="svg-draggable-label">{dStrings.piaLabel}</text>
+                              <text x={cX + 20} y={345} fontSize="10.5" fill="#374151" className="svg-draggable-label">{piaDisplayRating}</text>
                             </g>
 
                             <text
                               x={cX - 8}
-                              y={540}
-                              transform={`rotate(-90, ${cX - 8}, 540)`}
+                              y={538}
+                              transform={`rotate(-90, ${cX - 8}, 538)`}
                               fontSize="9.5"
-                              fill="#000000"
+                              fill="#111827"
                             >
                               {`(${polesCount}x${data.section || '?'})+${dStrings.earthConductor}x${data.section || '?'}mm²${mainFeedData.material}`}
                             </text>
                             <text
                               x={cX + 16}
-                              y={540}
-                              transform={`rotate(-90, ${cX + 16}, 540)`}
+                              y={538}
+                              transform={`rotate(-90, ${cX + 16}, 538)`}
                               fontSize="9.5"
-                              fill="#000000"
+                              fill="#374151"
                             >
                               {`${dStrings.conduitPrefix}Ø${data.tube || '?'}mm`}
                             </text>
 
-                            {renderIecIcon(getIecIcon(`${data.label} ${data.usage}`, '#000000'), cX, 570, `iec-load-icon-${globalIdx}`)}
-
-                            <path d={`M ${cX - 4} 592 L ${cX} 600 L ${cX + 4} 592 Z`} fill="#000000" />
+                            {renderLoadSymbol(getIecIcon(`${data.label} ${data.usage}`, '#111827'), cX, 568, `iec-load-icon-${globalIdx}`)}
                           </g>
                         );
                       })}
@@ -1478,88 +1580,109 @@ export default function BoardVisualizer({
                 );
               })()}
 
-              {/* 5E. EMBEDDED SYMBOL LEGEND (Bottom-Left, y = 795..920) */}
+              {/* 5E. EMBEDDED 10-ITEM SYMBOL LEGEND (Bottom-Left, y = 792..922) */}
               {showLegend && (
                 <g data-testid="svg-legend">
-                  <rect x={10} y={795} width={410} height={125} fill="#ffffff" stroke="#000000" strokeWidth="1.5" />
-                  <line x1={10} y1={817} x2={420} y2={817} stroke="#000000" strokeWidth="1" />
-                  <text x={20} y={810} fontSize="10" fontWeight="bold" fill="#000000">{dStrings.legendTitle}</text>
+                  <rect x={10} y={792} width={455} height={130} fill="#ffffff" stroke="#111827" strokeWidth="1.5" />
+                  <line x1={10} y1={812} x2={465} y2={812} stroke="#111827" strokeWidth="1" />
+                  <text x={20} y={806} fontSize="10" fontWeight="bold" fill="#111827">{dStrings.legendTitle}</text>
 
-                  {/* Col 1 */}
-                  <rect x={22} y={828} width={14} height={14} fill="none" stroke="#000000" strokeWidth="1.2" />
-                  <line x1={22} y1={842} x2={36} y2={828} stroke="#000000" strokeWidth="1.2" />
-                  <text x={44} y={839} fontSize="9" fill="#000000">{dStrings.legendIga}</text>
+                  {/* Col 1 (5 items) */}
+                  <rect x={22} y={818} width={12} height={12} rx={1} fill="#ffffff" stroke="#111827" strokeWidth="1.2" />
+                  <rect x={26} y={820} width={4} height={8} fill="#ffffff" stroke="#111827" strokeWidth="1" />
+                  <text x={42} y={828} fontSize="8.8" fill="#111827">{dStrings.legendCgp}</text>
 
-                  <ellipse cx={29} cy={860} rx={8} ry={4} fill="none" stroke="#000000" strokeWidth="1.2" />
-                  <line x1={22} y1={864} x2={36} y2={854} stroke="#000000" strokeWidth="1.2" />
-                  <text x={44} y={863} fontSize="9" fill="#000000">{dStrings.legendRcd}</text>
+                  <circle cx={28} cy={844} r={6.5} fill="#ffffff" stroke="#111827" strokeWidth="1.2" />
+                  <text x={28} y={846.5} fontSize="5.5" fontWeight="bold" textAnchor="middle" fill="#111827">kWh</text>
+                  <text x={42} y={847} fontSize="8.8" fill="#111827">{dStrings.legendMeter}</text>
 
-                  <line x1={22} y1={886} x2={36} y2={880} stroke="#000000" strokeWidth="1.2" />
-                  <rect x={20} y={881} width={5} height={5} fill="none" stroke="#000000" strokeWidth="1" />
-                  <text x={44} y={888} fontSize="9" fill="#000000">{dStrings.legendPia}</text>
+                  <rect x={22} y={856} width={12} height={12} rx={1} fill="#ffffff" stroke="#111827" strokeWidth="1.2" />
+                  <line x1={25} y1={858} x2={24} y2={865} stroke="#111827" strokeWidth="1.1" />
+                  <line x1={31} y1={858} x2={30} y2={865} stroke="#111827" strokeWidth="1.1" />
+                  <rect x={23.5} y={865} width={9} height={2} fill="#111827" />
+                  <text x={42} y={865} fontSize="8.8" fill="#111827">{dStrings.legendIga}</text>
 
-                  {/* Col 2 */}
-                  <rect x={230} y={828} width={14} height={14} fill="none" stroke="#000000" strokeWidth="1.2" />
-                  <line x1={230} y1={842} x2={244} y2={828} stroke="#000000" strokeWidth="1.2" />
-                  <text x={252} y={839} fontSize="9" fill="#000000">{dStrings.legendSpd}</text>
+                  <rect x={22} y={874} width={12} height={11} rx={1} fill="#ffffff" stroke="#111827" strokeWidth="1.2" />
+                  <path d="M 23 887 A 5 3 0 0 0 33 887" fill="none" stroke="#0284c7" strokeWidth="1.5" />
+                  <text x={42} y={883} fontSize="8.8" fill="#111827">{dStrings.legendRcd}</text>
 
-                  <line x1={237} y1={852} x2={237} y2={860} stroke="#000000" strokeWidth="1.2" />
-                  <line x1={229} y1={860} x2={245} y2={860} stroke="#000000" strokeWidth="1.2" />
-                  <line x1={232} y1={863} x2={242} y2={863} stroke="#000000" strokeWidth="1.2" />
-                  <text x={252} y={863} fontSize="9" fill="#000000">{dStrings.legendGround}</text>
+                  <rect x={22} y={893} width={12} height={12} rx={1} fill="#ffffff" stroke="#111827" strokeWidth="1.2" />
+                  <line x1={25} y1={895} x2={24} y2={901} stroke="#111827" strokeWidth="1.1" />
+                  <line x1={31} y1={895} x2={30} y2={901} stroke="#111827" strokeWidth="1.1" />
+                  <rect x={23.5} y={902} width={9} height={2} fill="#dc2626" />
+                  <text x={42} y={902} fontSize="8.8" fill="#111827">{dStrings.legendPia}</text>
 
-                  <line x1={229} y1={884} x2={245} y2={884} stroke="#000000" strokeWidth="1.2" />
-                  <line x1={233} y1={880} x2={239} y2={888} stroke="#000000" strokeWidth="1.2" />
-                  <text x={252} y={888} fontSize="9" fill="#000000">{dStrings.legendLine}</text>
+                  {/* Col 2 (5 items) */}
+                  <rect x={238} y={818} width={12} height={12} rx={1} fill="#ffffff" stroke="#dc2626" strokeWidth="1.2" />
+                  <polygon points="245,820 241,825 244,825 243,829 247,824 244,824" fill="#dc2626" />
+                  <text x={258} y={828} fontSize="8.8" fill="#111827">{dStrings.legendSpd}</text>
 
-                  <text x={20} y={910} fontSize="8.5" fill="#4b5563">
+                  <line x1={244} y1={837} x2={244} y2={843} stroke="#15803d" strokeWidth="1.2" />
+                  <line x1={237} y1={843} x2={251} y2={843} stroke="#15803d" strokeWidth="1.2" />
+                  <line x1={240} y1={846} x2={248} y2={846} stroke="#15803d" strokeWidth="1.2" />
+                  <text x={258} y={847} fontSize="8.8" fill="#111827">{dStrings.legendGround}</text>
+
+                  <circle cx={244} cy={862} r={6} fill="#ffffff" stroke="#111827" strokeWidth="1.2" />
+                  <line x1={240} y1={858} x2={248} y2={866} stroke="#111827" strokeWidth="1.1" />
+                  <line x1={248} y1={858} x2={240} y2={866} stroke="#111827" strokeWidth="1.1" />
+                  <text x={258} y={865} fontSize="8.8" fill="#111827">{dStrings.legendLight}</text>
+
+                  <path d="M 238 884 A 6 6 0 0 1 250 884" fill="none" stroke="#111827" strokeWidth="1.3" />
+                  <circle cx={244} cy={884} r={1.2} fill="#111827" />
+                  <text x={258} y={883} fontSize="8.8" fill="#111827">{dStrings.legendSocket}</text>
+
+                  <circle cx={244} cy={899} r={6} fill="#ffffff" stroke="#111827" strokeWidth="1.2" />
+                  <text x={244} y={901.5} fontSize="6.5" fontWeight="bold" textAnchor="middle" fill="#111827">M</text>
+                  <text x={258} y={902} fontSize="8.8" fill="#111827">{dStrings.legendSpecial}</text>
+
+                  <text x={20} y={917} fontSize="8" fill="#4b5563">
                     {dStrings.tbGround}: {mainFeedData.earthingSystem} · PE {mainFeedData.peSpec}
                   </text>
                 </g>
               )}
 
-              {/* 5F. EMBEDDED CAJETÍN / TITLE BLOCK (Bottom-Right, y = 795..920) */}
+              {/* 5F. EMBEDDED CAJETÍN / TITLE BLOCK (Bottom-Right, y = 792..922) */}
               {showTitleBlock && (
                 <g data-testid="svg-title-block">
-                  <rect x={titleBlockX} y={795} width={titleBlockW} height={125} fill="#ffffff" stroke="#000000" strokeWidth="1.5" />
-                  <line x1={titleBlockX} y1={817} x2={titleBlockX + titleBlockW} y2={817} stroke="#000000" strokeWidth="1" />
-                  <line x1={titleBlockX} y1={842} x2={titleBlockX + titleBlockW} y2={842} stroke="#000000" strokeWidth="1" />
-                  <line x1={titleBlockX} y1={867} x2={titleBlockX + titleBlockW} y2={867} stroke="#000000" strokeWidth="1" />
-                  <line x1={titleBlockX} y1={892} x2={titleBlockX + titleBlockW} y2={892} stroke="#000000" strokeWidth="1" />
-                  <line x1={titleBlockX + titleBlockW * 0.56} y1={817} x2={titleBlockX + titleBlockW * 0.56} y2={920} stroke="#000000" strokeWidth="1" />
+                  <rect x={titleBlockX} y={792} width={titleBlockW} height={130} fill="#ffffff" stroke="#111827" strokeWidth="1.5" />
+                  <line x1={titleBlockX} y1={814} x2={titleBlockX + titleBlockW} y2={814} stroke="#111827" strokeWidth="1" />
+                  <line x1={titleBlockX} y1={841} x2={titleBlockX + titleBlockW} y2={841} stroke="#111827" strokeWidth="1" />
+                  <line x1={titleBlockX} y1={868} x2={titleBlockX + titleBlockW} y2={868} stroke="#111827" strokeWidth="1" />
+                  <line x1={titleBlockX} y1={895} x2={titleBlockX + titleBlockW} y2={895} stroke="#111827" strokeWidth="1" />
+                  <line x1={titleBlockX + titleBlockW * 0.56} y1={814} x2={titleBlockX + titleBlockW * 0.56} y2={922} stroke="#111827" strokeWidth="1" />
 
-                  <text x={titleBlockX + 10} y={810} fontSize="10.5" fontWeight="bold" fill="#000000">
+                  <text x={titleBlockX + 10} y={807} fontSize="10" fontWeight="bold" fill="#111827">
                     {dStrings.titleBlockTitle} · {supplyPhase === 'three' ? dStrings.tbThreePhase : dStrings.tbSinglePhase} · {mainFeedData.earthingSystem}
                   </text>
-                  <text x={titleBlockX + titleBlockW - 10} y={810} fontSize="9.5" fontWeight="bold" textAnchor="end" fill="#000000">
+                  <text x={titleBlockX + titleBlockW - 10} y={807} fontSize="9.5" fontWeight="bold" textAnchor="end" fill="#111827">
                     {dStrings.tbMaxPower}: {diSummary.maxPowerKw !== null ? `${diSummary.maxPowerKw.toFixed(2)} kW` : '—'}
                   </text>
 
-                  <text x={titleBlockX + 10} y={833} fontSize="9" fill="#000000">
+                  <text x={titleBlockX + 10} y={831} fontSize="9" fill="#111827">
                     {dStrings.tbHolder}: {titleBlockData.holder || '—'}
                   </text>
-                  <text x={titleBlockX + titleBlockW * 0.56 + 10} y={833} fontSize="9" fill="#000000">
+                  <text x={titleBlockX + titleBlockW * 0.56 + 10} y={831} fontSize="9" fill="#111827">
                     {dStrings.tbCups}: {titleBlockData.cups || '—'}
                   </text>
 
-                  <text x={titleBlockX + 10} y={858} fontSize="9" fill="#000000">
+                  <text x={titleBlockX + 10} y={858} fontSize="9" fill="#111827">
                     {dStrings.tbAddress}: {(titleBlockData.address || '—').slice(0, 34)}
                   </text>
-                  <text x={titleBlockX + titleBlockW * 0.56 + 10} y={858} fontSize="9" fill="#000000">
+                  <text x={titleBlockX + titleBlockW * 0.56 + 10} y={858} fontSize="9" fill="#111827">
                     {dStrings.tbRegion}: {selectedRegion || '—'}
                   </text>
 
-                  <text x={titleBlockX + 10} y={883} fontSize="9" fill="#000000">
+                  <text x={titleBlockX + 10} y={885} fontSize="9" fill="#111827">
                     {dStrings.tbInstaller}: {installerName || '—'}
                   </text>
-                  <text x={titleBlockX + titleBlockW * 0.56 + 10} y={883} fontSize="9" fill="#000000">
+                  <text x={titleBlockX + titleBlockW * 0.56 + 10} y={885} fontSize="9" fill="#111827">
                     {dStrings.tbReg}: {installerReg || '—'}
                   </text>
 
-                  <text x={titleBlockX + 10} y={910} fontSize="9" fill="#000000">
+                  <text x={titleBlockX + 10} y={912} fontSize="9" fill="#111827">
                     {dStrings.tbDate}: {titleBlockData.date || '—'}
                   </text>
-                  <text x={titleBlockX + titleBlockW - 10} y={910} fontSize="8.5" fontWeight="bold" textAnchor="end" fill="#4b5563">
+                  <text x={titleBlockX + titleBlockW - 10} y={912} fontSize="8.5" fontWeight="bold" textAnchor="end" fill="#4b5563">
                     panelsafe.cv
                   </text>
                 </g>

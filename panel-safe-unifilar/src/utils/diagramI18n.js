@@ -24,17 +24,21 @@ export const DIAGRAM_STRINGS = {
       FV: 'Fotovoltaico',
       FV1: 'Autoconsumo',
       M1: 'Motor',
-      EM1: 'Electrodoméstico multifunción',
+      EM1: 'Alumbrado de emergencia',
       VE1: 'VE',
     },
     rowTitles: ['CONSUMOS', 'Pcal (W)', 'Un (V)', 'Sf (mm²)', 'Tubo (mm)', 'LONGITUD (m)'],
     legendTitle: 'LEYENDA (UNE-EN 60617)',
-    legendIga: 'IGA (Int. Gral. Automático)',
-    legendRcd: 'ID (Int. Diferencial)',
-    legendPia: 'PIA (Magnetotérmico)',
-    legendSpd: 'SPD (Prot. Sobretensiones)',
+    legendCgp: 'Fusible (CGP)',
+    legendMeter: 'Contador (kWh)',
+    legendIga: 'IGA (Int. Gral. Aut.)',
+    legendRcd: 'Int. Diferencial (ID)',
+    legendPia: 'Magnetotérmico (PIA)',
+    legendSpd: 'Prot. Sobretensiones',
     legendGround: 'Toma de Tierra',
-    legendLine: 'Línea / Conductores',
+    legendLight: 'Carga Iluminación',
+    legendSocket: 'Carga Fuerza / Tomas',
+    legendSpecial: 'Motor (M) / Emerg. (E) / VE',
     titleBlockTitle: 'ESQUEMA UNIFILAR',
     tbSinglePhase: 'Monofásico 230 V',
     tbThreePhase: 'Trifásico 400 V',
@@ -81,17 +85,21 @@ export const DIAGRAM_STRINGS = {
       FV: 'Photovoltaic',
       FV1: 'Autoconsumption',
       M1: 'Motor',
-      EM1: 'Multi-function appliance',
+      EM1: 'Emergency Lighting',
       VE1: 'EV',
     },
     rowTitles: ['LOAD / CIRCUIT', 'Pcalc (W)', 'Un (V)', 'Cs (mm²)', 'Conduit (mm)', 'LENGTH (m)'],
     legendTitle: 'LEGEND (IEC 60617)',
+    legendCgp: 'Service Fuse (CGP)',
+    legendMeter: 'Energy Meter (kWh)',
     legendIga: 'Main Breaker (IGA)',
-    legendRcd: 'RCD (Differential)',
-    legendPia: 'MCB (Circuit Breaker)',
-    legendSpd: 'SPD (Surge Protection)',
+    legendRcd: 'Differential (RCD)',
+    legendPia: 'Circuit Breaker (MCB)',
+    legendSpd: 'Surge Protection (SPD)',
     legendGround: 'Protective Earth',
-    legendLine: 'Feeder / Conductors',
+    legendLight: 'Lighting Load',
+    legendSocket: 'Power / Socket Load',
+    legendSpecial: 'Motor (M) / Emerg. (E) / EV',
     titleBlockTitle: 'SINGLE-LINE DIAGRAM',
     tbSinglePhase: 'Single-phase 230 V',
     tbThreePhase: 'Three-phase 400 V',
@@ -138,17 +146,21 @@ export const DIAGRAM_STRINGS = {
       FV: 'Photovoltaïque',
       FV1: 'Autoconsommation',
       M1: 'Moteur',
-      EM1: 'Appareil multifonction',
+      EM1: 'Éclairage de sécurité',
       VE1: 'VÉ',
     },
     rowTitles: ['CIRCUITS / USAGES', 'Pcalc (W)', 'Un (V)', 'Section (mm²)', 'Conduit (mm)', 'LONGUEUR (m)'],
     legendTitle: 'LÉGENDE (CEI 60617)',
-    legendIga: 'Disjoncteur Général (IGA)',
-    legendRcd: 'Interrupteur Différentiel',
-    legendPia: 'Disjoncteur Divisionnaire',
+    legendCgp: 'Fusible (CGP)',
+    legendMeter: 'Compteur (kWh)',
+    legendIga: 'Disj. Général (IGA)',
+    legendRcd: 'Int. Différentiel (ID)',
+    legendPia: 'Disj. Divisionnaire',
     legendSpd: 'Parafoudre (SPD)',
     legendGround: 'Prise de Terre',
-    legendLine: 'Liaison / Conducteurs',
+    legendLight: 'Charge Éclairage',
+    legendSocket: 'Prises / Force',
+    legendSpecial: 'Moteur (M) / Sécur. (E) / VÉ',
     titleBlockTitle: 'SCHÉMA UNIFILAIRE',
     tbSinglePhase: 'Monophasé 230 V',
     tbThreePhase: 'Triphasé 400 V',
@@ -180,81 +192,50 @@ const AUX_REBT_RE = /^(C(?:1[0-3]|[1-9])|FV\d+|M\d+|EM\d+|VE\d+)_Aux_(\d+)$/i;
 const GENERIC_CIRCUIT_RE = /^(?:C\d+|C_Circuit_(\d+))$/i;
 
 /**
- * Maps a circuit type, usage string, or explicit shape name to an IEC load icon shape:
- *   - 'triangle': FV1, FV2, FV3, Bidireccional, solar / PV
- *   - 'diamond':  VE1, VE2, C13, Ascensor, EV
- *   - 'pentagon': Acondicionador, Aire acondicionado, C9
- *   - 'circle':   M1, Compresor, Motores, Calefacción, C8, Tomacorriente
- *   - 'rect':     Iluminación, Alumbrado, Tomas, Cocina, Lavadora, Cuartos, Frío, EM1, etc.
+ * Maps a circuit type, usage string, or explicit shape name to a legible
+ * UNE-EN 60617 semantic load symbol:
+ *   - 'pv':        FV1-FV3, Bidireccional, solar / PV
+ *   - 'emergency': EM1-EM3, Emergencia, Emergency, Sécurité (checked before 'lighting')
+ *   - 'ev':        C13, VE1-VE4, Vehículo, Recarga, EV
+ *   - 'motor':     M1-M4, C8, C9, Motor, Compresor, Aire acond, Calefacción, Ascensor
+ *   - 'lighting':  C1, C6, I1, I2, Alumbrado, Iluminación, Lighting, Éclairage
+ *   - 'socket':    C2-C5, C7, C10-C12, TC, Tomas, Cocina, Lavadora, Secadora, Frío, etc.
  */
 export function resolveIecShape(circuitOrType) {
   const raw = String(circuitOrType || '').trim();
   const lower = raw.toLowerCase();
 
-  if (['rect', 'circle', 'triangle', 'diamond', 'pentagon'].includes(lower)) {
+  if (['lighting', 'socket', 'motor', 'emergency', 'ev', 'pv'].includes(lower)) {
     return lower;
   }
 
   if (/\b(?:fv\d*|pv\d*)\b|bidireccional|bidirection|fotovolt|photovolt|autoconsum|solar/i.test(lower)) {
-    return 'triangle';
+    return 'pv';
   }
-  if (/\b(?:ve\d*|c13|ev)\b|ascensor|elevator|veh[ií]culo|recarga|charger|recharge/i.test(lower)) {
-    return 'diamond';
+  if (/\bem\d*\b|emergenc|s[eé]curit[eé]/i.test(lower)) {
+    return 'emergency';
   }
-  if (/\bc9\b|acondicionador|aire\s+acond|air\s+cond|climat/i.test(lower)) {
-    return 'pentagon';
+  if (/\b(?:ve\d*|c13|ev)\b|veh[ií]culo|recarga|charger|recharge/i.test(lower)) {
+    return 'ev';
   }
-  if (/\b(?:m\d+|c8)\b|compresor|compressor|motor|moteur|calefacci[oó]n|heating|chauffage|tomacorriente/i.test(lower)) {
-    return 'circle';
+  if (/\b(?:m\d+|c8|c9)\b|compresor|compressor|motor|moteur|acondicionador|aire\s+acond|air\s+cond|climat|calefacci[oó]n|heating|chauffage|ascensor|elevator/i.test(lower)) {
+    return 'motor';
   }
-  return 'rect';
+  if (/\b(?:c1|c6|i[12])\b|alumbrado|iluminaci[oó]n|lighting|[eé]clairage/i.test(lower)) {
+    return 'lighting';
+  }
+  return 'socket';
 }
 
 /**
- * Returns an SVG geometry descriptor for an IEC load icon centered at (0, 0).
- * Accepts either a shape name ('rect' | 'circle' | 'triangle' | 'diamond' | 'pentagon')
- * or a circuit code / load label (e.g. 'FV1', 'VE1', 'M1', 'Acondicionador').
+ * Returns a semantic load symbol descriptor for BoardVisualizer.
  */
-export function getIecIcon(shape, color = '#000000') {
+export function getIecIcon(shape, color = '#111827') {
   const resolved = resolveIecShape(shape);
-  switch (resolved) {
-    case 'circle':
-      return {
-        shape: 'circle',
-        color,
-        tag: 'circle',
-        attrs: { cx: 0, cy: 0, r: 7, fill: '#ffffff', stroke: color, strokeWidth: 1.5 },
-      };
-    case 'triangle':
-      return {
-        shape: 'triangle',
-        color,
-        tag: 'polygon',
-        attrs: { points: '0,-8 8,6 -8,6', fill: '#ffffff', stroke: color, strokeWidth: 1.5 },
-      };
-    case 'diamond':
-      return {
-        shape: 'diamond',
-        color,
-        tag: 'polygon',
-        attrs: { points: '0,-8 8,0 0,8 -8,0', fill: '#ffffff', stroke: color, strokeWidth: 1.5 },
-      };
-    case 'pentagon':
-      return {
-        shape: 'pentagon',
-        color,
-        tag: 'polygon',
-        attrs: { points: '0,-8 8,-2 5,7 -5,7 -8,-2', fill: '#ffffff', stroke: color, strokeWidth: 1.5 },
-      };
-    case 'rect':
-    default:
-      return {
-        shape: 'rect',
-        color,
-        tag: 'rect',
-        attrs: { x: -7, y: -6, width: 14, height: 12, fill: '#ffffff', stroke: color, strokeWidth: 1.5 },
-      };
-  }
+  return {
+    shape: resolved,
+    color,
+  };
 }
 
 // A circuit with no rating written is taken as 16 A. A rating we have no

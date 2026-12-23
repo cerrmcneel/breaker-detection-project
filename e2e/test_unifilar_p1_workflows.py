@@ -53,7 +53,7 @@ def test_starter_templates_populate_circuits_and_solar_pv_under_10kw(page, unifi
     expect(fv_branch).to_contain_text("Fotovoltaico")
     expect(fv_branch).to_contain_text("5kW")
     expect(fv_branch).to_contain_text("FV1")
-    expect(page.locator("[data-testid='svg-fv-icon']")).to_have_attribute("data-shape", "triangle")
+    expect(page.locator("[data-testid='svg-fv-icon']")).to_have_attribute("data-shape", "pv")
 
     bidir = page.locator("[data-testid='svg-fv-bidirectional']")
     expect(bidir).to_be_visible()
@@ -64,19 +64,20 @@ def test_starter_templates_populate_circuits_and_solar_pv_under_10kw(page, unifi
 def test_iec_load_icons_and_trilingual_fv_catalog(page, unifilar_url):  # noqa: F811
     open_unifilar_p1(page, unifilar_url)
 
-    # Vivienda + FV has rect (C1..C5), pentagon (C9), and triangle (FV1..FV3, Bidireccional)
+    # Vivienda + FV has lighting (C1), socket (C2..C5), motor (C9 AC), and pv (FV1..FV3, Bidireccional)
     page.locator("[data-testid='template-vivienda_fv']").click()
-    expect(page.locator("svg [data-shape='rect']").first).to_be_visible()
-    expect(page.locator("svg [data-shape='pentagon']").first).to_be_visible()
-    expect(page.locator("svg [data-shape='triangle']").first).to_be_visible()
+    expect(page.locator("svg [data-shape='lighting']").first).to_be_visible()
+    expect(page.locator("svg [data-shape='socket']").first).to_be_visible()
+    expect(page.locator("svg [data-shape='motor']").first).to_be_visible()
+    expect(page.locator("svg [data-shape='pv']").first).to_be_visible()
 
-    # Vivienda + VE has diamond (VE1, VE2)
+    # Vivienda + VE has ev (VE1, VE2)
     page.locator("[data-testid='template-vivienda_ve']").click()
-    expect(page.locator("svg [data-shape='diamond']").first).to_be_visible()
+    expect(page.locator("svg [data-shape='ev']").first).to_be_visible()
 
-    # Trifásica Industrial has circle (M1 / Compresor / C8) and FV1 branch
+    # Trifásica Industrial has motor (M1 / Compresor / C8) and FV1 branch
     page.locator("[data-testid='template-trifasica_industrial']").click()
-    expect(page.locator("svg [data-shape='circle']").first).to_be_visible()
+    expect(page.locator("svg [data-shape='motor']").first).to_be_visible()
     svg = page.locator("svg[role='img']")
     expect(svg).to_contain_text("AUTOCONSUMO")
     expect(svg).to_contain_text("Motor")
@@ -103,7 +104,8 @@ def test_no_syntax_circuit_controls_add_move_split_delete(page, unifilar_url):  
     page.locator("[data-testid='add-circuit-type-select']").select_option("EM1")
     page.locator("[data-testid='add-circuit-btn']").click()
     expect(rows).to_have_count(4)
-    expect(rows.nth(3).locator("input").first).to_have_value("Electrodoméstico multifunción")
+    expect(rows.nth(3).locator("input").first).to_have_value("Alumbrado de emergencia")
+    expect(page.locator("[data-testid='iec-load-icon-3']")).to_have_attribute("data-shape", "emergency")
 
     # Edit row 0 (C1) values before moving to verify typed values persist
     rows.nth(0).locator("input").nth(0).fill("Salón LED")
