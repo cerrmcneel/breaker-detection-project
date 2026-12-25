@@ -101,7 +101,7 @@ test('loadProjectFromStorage stages saved project as pendingProject until confir
   assert.equal(storage.getItem(PROJECT_STORAGE_KEY), null);
 });
 
-test('loadProjectFromStorage preserves fresh panelsafe_unifilar_code handoff from analysis.html', () => {
+test('a fresh analysis.html handoff is shown, and the earlier saved draft is offered, not dropped', () => {
   const storage = createMemoryStorage();
   const oldState = {
     ...createDefaultProject(),
@@ -116,7 +116,10 @@ test('loadProjectFromStorage preserves fresh panelsafe_unifilar_code handoff fro
   storage.setItem(HANDOFF_TS_KEY, '2000');
 
   const loaded = loadProjectFromStorage(storage);
-  assert.equal(loaded.hasPendingRestore, false);
+  assert.equal(loaded.hasPendingRestore, true);
+  assert.equal(loaded.isFreshHandoff, true);
+  assert.equal(loaded.pendingProject.titleBlockData.holder, 'Old Client');
+  assert.equal(loaded.handoffTs, '2000');
   assert.equal(loaded.recovered, false);
   assert.equal(loaded.project.textCode, newCode);
   assert.equal(loaded.project.titleBlockData.holder, '');
@@ -130,6 +133,7 @@ test('loadProjectFromStorage preserves fresh panelsafe_unifilar_code handoff fro
 
   const reloaded = loadProjectFromStorage(storage);
   assert.equal(reloaded.hasPendingRestore, true);
+  assert.equal(reloaded.isFreshHandoff, false);
   assert.equal(reloaded.pendingProject.titleBlockData.holder, 'New Client');
 });
 
@@ -143,4 +147,30 @@ test('clearProjectStorage removes saved project and handoff keys', () => {
   assert.equal(storage.getItem(PROJECT_STORAGE_KEY), null);
   assert.equal(storage.getItem(HANDOFF_CODE_KEY), null);
   assert.equal(storage.getItem(HANDOFF_TS_KEY), null);
+});
+
+test('validateAndNormalizeProject replaces wrongly typed fields instead of passing them to React', () => {
+  const { ok, project } = validateAndNormalizeProject({
+    textCode: '[PIA:16A] -> C2',
+    selectedRegion: 7,
+    metadataValues: { installer_company: { a: 1 }, reg_number: 123, icc: ['x'], extra: null },
+    titleBlockData: { holder: { evil: 1 }, address: [], cups: 42, showLegend: false },
+    mainFeedData: { material: { x: 1 }, meterLocation: 'moon', lengthMeters: 22, supplyPhase: 'three', junk: {} },
+    nodeOffsets: { di: { x: 1e308, y: 0 }, iga: { x: 5, y: 5 } },
+  });
+  assert.equal(ok, true);
+  assert.equal(project.metadataValues.installer_company, '');
+  assert.equal(project.metadataValues.reg_number, '123');
+  assert.equal(project.titleBlockData.holder, '');
+  assert.equal(project.titleBlockData.cups, '42');
+  assert.equal(project.titleBlockData.showLegend, false);
+  assert.equal(project.mainFeedData.material, 'Cu');
+  assert.equal(project.mainFeedData.meterLocation, 'cpm');
+  assert.equal(project.mainFeedData.lengthMeters, '22');
+  assert.equal(project.mainFeedData.supplyPhase, 'three');
+  assert.equal('junk' in project.mainFeedData, false);
+  assert.deepEqual(project.nodeOffsets, { iga: { x: 5, y: 5 } });
+
+  const values = [project.metadataValues, project.titleBlockData, project.mainFeedData].flatMap(Object.values);
+  assert.ok(values.every((v) => v === null || typeof v !== 'object'));
 });

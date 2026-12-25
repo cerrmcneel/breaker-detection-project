@@ -28,7 +28,7 @@ export default function Editor({ textCode, onTextChange, onApplyTemplate }) {
   // Replace entire board with a one-click REBT starter template
   const applyStarterTemplate = (template) => {
     if (onApplyTemplate) {
-      onApplyTemplate(template.code);
+      onApplyTemplate(template);
     } else {
       onTextChange(template.code);
     }

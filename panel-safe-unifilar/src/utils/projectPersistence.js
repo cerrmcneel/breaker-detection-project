@@ -26,6 +26,7 @@ export const DEFAULT_MAIN_FEED_DATA = {
   lengthMeters: '15',
   installationMethod: null,
   meterLocation: 'cpm',
+  installationUse: 'vivienda', // 'vivienda' | 'otros' (sets the ITC-BT-19 drop limits)
   cgpFuse: '63A',
   earthingSystem: 'TT',
   earthResistance: '',
@@ -81,6 +82,61 @@ function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 }
 
+// Values a <select> can hold. Anything else in a file falls back to the default.
+const MAIN_FEED_OPTIONS = {
+  supplyPhase: ['single', 'three'],
+  material: ['Cu', 'Al'],
+  installationMethod: ['A1', 'A2', 'B1', 'B2', 'C', 'E', 'F'],
+  meterLocation: ['cpm', 'parcial', 'centralizado'],
+  installationUse: ['vivienda', 'otros'],
+  earthingSystem: ['TT', 'TN-S', 'IT'],
+  igaCurve: ['B', 'C', 'D'],
+  igaBreakingKa: ['4.5kA', '6kA', '10kA', '15kA'],
+};
+
+const MAX_LABEL_OFFSET = 10000;
+
+/** Text and numbers become text; objects, arrays, booleans and null become the fallback. */
+function toText(val, fallback) {
+  if (typeof val === 'string') return val;
+  if (typeof val === 'number' && Number.isFinite(val)) return String(val);
+  return fallback;
+}
+
+function sanitizeMetadataValues(raw, defaults) {
+  const cleaned = { ...defaults };
+  if (!isPlainObject(raw)) return cleaned;
+  for (const [key, val] of Object.entries(raw)) {
+    const text = toText(val, null);
+    if (text !== null) cleaned[key] = text;
+  }
+  return cleaned;
+}
+
+function sanitizeTitleBlockData(raw) {
+  const defaults = createDefaultTitleBlockData();
+  const source = isPlainObject(raw) ? raw : {};
+  return {
+    holder: toText(source.holder, defaults.holder),
+    address: toText(source.address, defaults.address),
+    cups: toText(source.cups, defaults.cups),
+    date: toText(source.date, defaults.date),
+    showTitleBlock: source.showTitleBlock !== false,
+    showLegend: source.showLegend !== false,
+  };
+}
+
+function sanitizeMainFeedData(raw) {
+  const source = isPlainObject(raw) ? raw : {};
+  const cleaned = {};
+  for (const [key, fallback] of Object.entries(DEFAULT_MAIN_FEED_DATA)) {
+    const text = toText(source[key], fallback);
+    const options = MAIN_FEED_OPTIONS[key];
+    cleaned[key] = options && !options.includes(text) ? fallback : text;
+  }
+  return cleaned;
+}
+
 export function sanitizeNodeOffsets(raw) {
   if (!isPlainObject(raw)) return {};
   const cleaned = {};
@@ -88,7 +144,7 @@ export function sanitizeNodeOffsets(raw) {
     if (!isPlainObject(offset)) continue;
     const x = Number(offset.x);
     const y = Number(offset.y);
-    if (Number.isFinite(x) && Number.isFinite(y)) {
+    if (Math.abs(x) <= MAX_LABEL_OFFSET && Math.abs(y) <= MAX_LABEL_OFFSET) {
       cleaned[key] = { x: Math.round(x), y: Math.round(y) };
     }
   }
@@ -149,30 +205,18 @@ export function validateAndNormalizeProject(raw, partner = null) {
   }
 
   const defaultMeta = createDefaultMetadataValues(partner);
-  const rawMeta = isPlainObject(raw.metadataValues) ? raw.metadataValues : {};
-  const mergedMeta = { ...defaultMeta, ...rawMeta };
+  const mergedMeta = sanitizeMetadataValues(raw.metadataValues, defaultMeta);
   if (partner === 'electromarjal' && !mergedMeta.reg_number && !mergedMeta.installer_company) {
     mergedMeta.reg_number = defaultMeta.reg_number;
     mergedMeta.installer_company = defaultMeta.installer_company;
   }
 
-  const defaultTb = createDefaultTitleBlockData();
-  const rawTb = isPlainObject(raw.titleBlockData) ? raw.titleBlockData : {};
-
   const project = {
     textCode: raw.textCode,
     selectedRegion: typeof raw.selectedRegion === 'string' ? raw.selectedRegion : DEFAULT_REGION,
     metadataValues: mergedMeta,
-    titleBlockData: {
-      ...defaultTb,
-      ...rawTb,
-      showTitleBlock: rawTb.showTitleBlock !== false,
-      showLegend: rawTb.showLegend !== false,
-    },
-    mainFeedData: {
-      ...DEFAULT_MAIN_FEED_DATA,
-      ...(isPlainObject(raw.mainFeedData) ? raw.mainFeedData : {}),
-    },
+    titleBlockData: sanitizeTitleBlockData(raw.titleBlockData),
+    mainFeedData: sanitizeMainFeedData(raw.mainFeedData),
     manualValues: sanitizeManualValues(raw.manualValues),
     nodeOffsets: sanitizeNodeOffsets(raw.nodeOffsets),
     savedAt: typeof raw.savedAt === 'string' ? raw.savedAt : null,
@@ -186,6 +230,11 @@ export function validateAndNormalizeProject(raw, partner = null) {
   };
 }
 
+/**
+ * Decides what to show on opening. A board just sent from analysis.html is always the
+ * one shown. A saved draft is never dropped here: it comes back as `pendingProject`, and
+ * it stays in storage until the user restores or discards it.
+ */
 export function loadProjectFromStorage(storage, partner = null) {
   const safeGet = (key) => {
     try {
@@ -208,16 +257,15 @@ export function loadProjectFromStorage(storage, partner = null) {
           handoffCode !== result.handoffCode
           || (Boolean(handoffTs) && handoffTs !== result.handoffTs)
         );
-        if (!isFreshHandoff) {
-          return {
-            project: createDefaultProject(partner, handoffCode),
-            pendingProject: result.project,
-            hasPendingRestore: true,
-            recovered: false,
-            handoffCode: handoffCode || result.handoffCode,
-            handoffTs: handoffTs || result.handoffTs,
-          };
-        }
+        return {
+          project: createDefaultProject(partner, handoffCode),
+          pendingProject: result.project,
+          hasPendingRestore: true,
+          isFreshHandoff,
+          recovered: false,
+          handoffCode: handoffCode || result.handoffCode,
+          handoffTs: handoffTs || result.handoffTs,
+        };
       }
     } catch {
       // Ignore corrupt storage entry and fall through to handoff/default
@@ -228,6 +276,7 @@ export function loadProjectFromStorage(storage, partner = null) {
     project: createDefaultProject(partner, handoffCode),
     pendingProject: null,
     hasPendingRestore: false,
+    isFreshHandoff: Boolean(handoffCode),
     recovered: false,
     handoffCode: handoffCode || null,
     handoffTs: handoffTs || null,

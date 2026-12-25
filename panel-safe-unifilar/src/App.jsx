@@ -13,6 +13,7 @@ import {
   saveProjectToStorage,
   validateAndNormalizeProject,
 } from './utils/projectPersistence';
+import { remapLineKeys } from './utils/shorthandEditor';
 import './App.css';
 
 function getPartnerParam() {
@@ -48,9 +49,30 @@ function App() {
           project: initialLoad.pendingProject,
           handoffCode: initialLoad.handoffCode,
           handoffTs: initialLoad.handoffTs,
+          isFreshHandoff: initialLoad.isFreshHandoff,
         }
       : null
   ));
+
+  // While the restore question is open nothing is auto-saved, so the saved draft survives
+  // until the user answers it. This tracks work done in the meantime.
+  const opened = initialLoad.project;
+  const hasUnsavedEdits = Boolean(pendingRestore) && (
+    textCode !== opened.textCode
+    || selectedRegion !== opened.selectedRegion
+    || metadataValues !== opened.metadataValues
+    || titleBlockData !== opened.titleBlockData
+    || mainFeedData !== opened.mainFeedData
+    || manualValues !== opened.manualValues
+    || nodeOffsets !== opened.nodeOffsets
+  );
+
+  useEffect(() => {
+    if (!hasUnsavedEdits) return undefined;
+    const warnBeforeLeaving = (event) => event.preventDefault();
+    window.addEventListener('beforeunload', warnBeforeLeaving);
+    return () => window.removeEventListener('beforeunload', warnBeforeLeaving);
+  }, [hasUnsavedEdits]);
   const [importFeedback, setImportFeedback] = useState(null);
 
   const handoffMetaRef = useRef({
@@ -105,24 +127,23 @@ function App() {
 
   // 3. EVENT HANDLERS
   const handleTextChange = (newValue) => {
-    setPendingRestore(null);
+    setManualValues((prev) => remapLineKeys(prev, textCode, newValue));
+    setNodeOffsets((prev) => remapLineKeys(prev, textCode, newValue));
     setTextCode(newValue);
   };
 
-  const handleApplyTemplate = (templateCode) => {
-    setPendingRestore(null);
-    setTextCode(templateCode);
+  const handleApplyTemplate = (template) => {
+    setTextCode(template.code);
     setManualValues({});
     setNodeOffsets({});
+    setMainFeedData((prev) => ({ ...prev, installationUse: template.installationUse || 'vivienda' }));
   };
 
   const handleRegionChange = (newRegion) => {
-    setPendingRestore(null);
     setSelectedRegion(newRegion);
   };
 
   const handleMetadataChange = (key, value) => {
-    setPendingRestore(null);
     setMetadataValues((prev) => ({
       ...prev,
       [key]: value,
@@ -130,7 +151,6 @@ function App() {
   };
 
   const handleTitleBlockChange = (key, value) => {
-    setPendingRestore(null);
     setTitleBlockData((prev) => ({
       ...prev,
       [key]: value,
@@ -138,27 +158,24 @@ function App() {
   };
 
   const handleMainFeedDataChange = (updater) => {
-    setPendingRestore(null);
     setMainFeedData(updater);
   };
 
   const handleManualValuesChange = (updater) => {
-    setPendingRestore(null);
     setManualValues(updater);
   };
 
   const handleNodeOffsetsChange = (updater) => {
-    setPendingRestore(null);
     setNodeOffsets(updater);
   };
 
   const handleResetNodeOffsets = () => {
-    setPendingRestore(null);
     setNodeOffsets({});
   };
 
   const handleConfirmRestore = () => {
     if (!pendingRestore) return;
+    if (hasUnsavedEdits && !window.confirm(t('restore_replaces_edits'))) return;
     const { project, handoffCode, handoffTs } = pendingRestore;
     handoffMetaRef.current = { handoffCode, handoffTs };
     setTextCode(project.textCode);
@@ -172,7 +189,7 @@ function App() {
   };
 
   const handleDiscardRestore = () => {
-    skipNextSaveRef.current = true;
+    skipNextSaveRef.current = !hasUnsavedEdits;
     discardSavedProject(window.localStorage);
     setPendingRestore(null);
   };
@@ -217,7 +234,6 @@ function App() {
         setMainFeedData(project.mainFeedData);
         setManualValues(project.manualValues);
         setNodeOffsets(project.nodeOffsets);
-        setPendingRestore(null);
         setImportFeedback({ type: 'ok', text: t('import_json_success') });
       } catch {
         setImportFeedback({ type: 'error', text: t('import_json_error') });
@@ -227,6 +243,7 @@ function App() {
   };
 
   const handleResetProject = () => {
+    if (pendingRestore && !window.confirm(t('reset_deletes_draft'))) return;
     skipNextSaveRef.current = true;
     clearProjectStorage(window.localStorage);
     handoffMetaRef.current = { handoffCode: null, handoffTs: null };
@@ -291,7 +308,10 @@ function App() {
       {/* Browser persistence restore prompt (asks before restoring, hidden in print) */}
       {pendingRestore && (
         <div className="recovery-toast no-print" data-testid="recovery-toast" role="region" aria-live="polite">
-          <span>{t('project_restore_prompt')}</span>
+          <span>
+            {t(pendingRestore.isFreshHandoff ? 'project_restore_prompt_handoff' : 'project_restore_prompt')}
+            {hasUnsavedEdits && <strong> {t('restore_edits_not_saved')}</strong>}
+          </span>
           <div className="recovery-toast-actions">
             <button
               type="button"
@@ -306,7 +326,6 @@ function App() {
               className="recovery-toast-dismiss"
               data-testid="recovery-toast-dismiss"
               onClick={handleDiscardRestore}
-              aria-label={t('toast_dismiss')}
             >
               ✕ {t('toast_dismiss')}
             </button>
@@ -457,7 +476,7 @@ function App() {
             <BoardVisualizer
               parsedNodes={parsedNodes}
               textCode={textCode}
-              onTextChange={handleTextChange}
+              onTextChange={setTextCode}
               selectedRegion={selectedRegion}
               metadataValues={metadataValues}
               titleBlockData={titleBlockData}

@@ -100,7 +100,7 @@ def test_project_autosave_recovery_toast_reset_and_json_roundtrip(page, unifilar
     expect(page.locator("#di-length-input")).to_have_value("15")
     assert page.evaluate("() => localStorage.getItem('panelsafe_unifilar_project_v1')") is None
 
-    # Fresh handoff from analysis.html (new panelsafe_unifilar_code) overrides old saved project
+    # Fresh handoff from analysis.html (new panelsafe_unifilar_code) is the board shown
     fresh_code = "[IGA:25A:2P] -> [RCD:40A:30mA:2P]\n[PIA:10A:1.5mm:T18] -> C1"
     open_unifilar_p2(page, unifilar_url, code=fresh_code, clear_storage=False)
     expect(page.locator("table tbody tr")).to_have_count(1)

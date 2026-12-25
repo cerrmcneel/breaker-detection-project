@@ -20,12 +20,15 @@ import {
   DIAGRAM_STRINGS,
   getIecIcon,
   is16A,
+  isLightingCircuit,
   resolveCircuitSpecs,
 } from '../utils/diagramI18n';
 import {
   calculateDiSummary,
   calculateVoltageDrop,
   evaluatePanelCompliance,
+  getInteriorAmpacity,
+  getInteriorVdropLimit,
   parseNumericValue,
 } from '../utils/rebtCalculator';
 import {
@@ -34,6 +37,7 @@ import {
   moveCircuit,
   parseFvData,
   remapManualValues,
+  remapNodeOffsets,
   splitCircuit,
 } from '../utils/shorthandEditor';
 
@@ -42,6 +46,9 @@ const WARNING_KEY_MAP = {
   di_vdrop: 'warn_di_vdrop',
   di_ampacity: 'warn_di_ampacity',
   circuit_vdrop: 'warn_circuit_vdrop',
+  circuit_ampacity: 'warn_circuit_ampacity',
+  circuits_before_rcd: 'warn_circuits_before_rcd',
+  rcd_assumed: 'warn_rcd_assumed',
   rcd_max_circuits: 'warn_rcd_max_circuits',
   iga_icc: 'warn_iga_icc',
   earth_touch_voltage: 'warn_earth_touch',
@@ -55,6 +62,14 @@ const COMPACT_INPUT_STYLE = {
   padding: '4px 8px',
   borderRadius: '4px',
 };
+
+// A 10 px label, in points, once the drawing is fitted to an A4 landscape sheet
+// (277 x 180 mm, see @media print). Under 5 pt it is hard to read on paper.
+const MIN_PRINT_PT = 5;
+function printedLabelPt(svgWidth, svgHeight) {
+  const mmPerUnit = Math.min(277 / svgWidth, 180 / svgHeight);
+  return 10 * mmPerUnit * (72 / 25.4);
+}
 
 const LABEL_COL_STYLE = {
   display: 'flex',
@@ -174,12 +189,12 @@ export default function BoardVisualizer({
     };
   }, [draggingKey, finishDrag, updateDragPosition]);
 
-  const getDraggableProps = (nodeKey) => {
+  const getDraggableProps = (nodeKey, testKey = nodeKey) => {
     const offset = nodeOffsets[nodeKey] || { x: 0, y: 0 };
     const isDraggingThis = draggingKey === nodeKey;
     return {
       className: `svg-draggable-label${isDraggingThis ? ' dragging' : ''}`,
-      'data-testid': `draggable-${nodeKey}`,
+      'data-testid': `draggable-${testKey}`,
       'data-offset-x': offset.x,
       'data-offset-y': offset.y,
       transform: `translate(${offset.x}, ${offset.y})`,
@@ -254,10 +269,23 @@ export default function BoardVisualizer({
       phase: isThreePole ? 'three' : 'single',
       lengthMeters: merged.length,
       sectionMm2: merged.section,
-      material: mainFeedData.material,
+      material: 'Cu', // interior circuits are copper, whatever the D.I. is made of
       insulation: 'PVC',
     });
-    return [pia.id, { ...merged, vdropPercent: circuitVdrop ? circuitVdrop.percent : null }];
+    const ampacity = getInteriorAmpacity({
+      sectionMm2: merged.section,
+      phase: isThreePole ? 'three' : 'single',
+    });
+    return [pia.id, {
+      ...merged,
+      vdropPercent: circuitVdrop ? circuitVdrop.percent : null,
+      vdropLimit: getInteriorVdropLimit({
+        installationUse: mainFeedData.installationUse,
+        isLighting: isLightingCircuit(`${merged.label} ${merged.usage}`),
+      }),
+      ampacityAmps: ampacity ? ampacity.correctedAmps : null,
+      ampacityMethod: ampacity ? ampacity.method : null,
+    }];
   }));
 
   const diSummary = calculateDiSummary({
@@ -278,14 +306,20 @@ export default function BoardVisualizer({
       presumedIccKa: metadataValues.icc,
       igaBreakingKa,
       earthResistanceOhm: mainFeedData.earthResistance,
-      interiorVdropLimit: 3.0,
     },
     rcdGroups,
     circuitResults: pias.map((p) => ({
       label: circuitData[p.id]?.label || p.id,
       vdropPercent: circuitData[p.id]?.vdropPercent ?? null,
+      vdropLimit: circuitData[p.id]?.vdropLimit,
+      ratingAmps: parseNumericValue(p.rating),
+      sectionMm2: circuitData[p.id]?.section,
+      ampacityAmps: circuitData[p.id]?.ampacityAmps ?? null,
+      ampacityMethod: circuitData[p.id]?.ampacityMethod,
     })),
     fvData,
+    circuitsBeforeRcd: (groups[0].beforeRcd || []).map((p) => circuitData[p.id]?.label || p.id),
+    rcdAssumed: Boolean(groups[0].assumed) && pias.length > 0,
   });
 
   const handleCellChange = (id, field, value) => {
@@ -299,11 +333,19 @@ export default function BoardVisualizer({
   const getOverridesByIndex = () => pias.map((p) => manualValues[p.id]);
 
   const applyCircuitMutation = (nextCode, action) => {
-    const nextGroups = groupCircuitsByRcd(parseUnifilarText(nextCode)).filter((g) => g.children.length > 0);
-    const nextPias = nextGroups.flatMap((g) => g.children);
+    const allNextGroups = groupCircuitsByRcd(parseUnifilarText(nextCode));
+    const nextPias = allNextGroups.flatMap((g) => g.children);
     const oldIds = pias.map((p) => p.id);
     const newIds = nextPias.map((p) => p.id);
     setManualValues((prev) => remapManualValues(oldIds, newIds, prev, action));
+    setNodeOffsets((prev) => remapNodeOffsets({
+      offsets: prev,
+      oldPiaIds: oldIds,
+      newPiaIds: newIds,
+      oldRcdIds: groups.map((g) => g.rcd.id),
+      newRcdIds: allNextGroups.map((g) => g.rcd.id),
+      action,
+    }));
     onTextChange(nextCode);
   };
 
@@ -489,6 +531,7 @@ export default function BoardVisualizer({
   const tableXStart = 150;
   const svgWidth = Math.max(1000, tableXStart + totalPiasCount * colWidth + 50);
   const svgHeight = 930;
+  const printPt = printedLabelPt(svgWidth, svgHeight);
 
   const drawConductorSlashes = (x, y, poles = 2) => {
     const count = poles >= 4 ? 4 : poles >= 3 ? 3 : 2;
@@ -670,6 +713,12 @@ export default function BoardVisualizer({
         <p className="output-lang-note">{t('output_lang_note')}</p>
       )}
 
+      {pias.length > 0 && printPt < MIN_PRINT_PT && (
+        <p className="output-lang-note" role="status" data-testid="print-size-note">
+          {t('print_too_small', { count: pias.length, pt: printPt.toFixed(1) })}
+        </p>
+      )}
+
       {emptyRcdCount > 0 && (
         <p className="output-lang-note" role="status">{t('rcd_without_circuits', { count: emptyRcdCount })}</p>
       )}
@@ -702,6 +751,19 @@ export default function BoardVisualizer({
                 >
                   <option value="single">{t('supply_single')}</option>
                   <option value="three">{t('supply_three')}</option>
+                </select>
+              </label>
+
+              <label htmlFor="installation-use-select" style={LABEL_COL_STYLE}>
+                {t('installation_use')}
+                <select
+                  id="installation-use-select"
+                  value={mainFeedData.installationUse}
+                  onChange={(e) => handleMainFeedChange('installationUse', e.target.value)}
+                  style={{ ...COMPACT_INPUT_STYLE, width: '190px' }}
+                >
+                  <option value="vivienda">{t('use_vivienda')}</option>
+                  <option value="otros">{t('use_otros')}</option>
                 </select>
               </label>
 
@@ -783,7 +845,7 @@ export default function BoardVisualizer({
                   id="di-meter-select"
                   value={mainFeedData.meterLocation}
                   onChange={(e) => handleMainFeedChange('meterLocation', e.target.value)}
-                  style={{ ...COMPACT_INPUT_STYLE, width: '150px' }}
+                  style={{ ...COMPACT_INPUT_STYLE, width: '230px' }}
                 >
                   <option value="cpm">{t('meter_cpm')}</option>
                   <option value="parcial">{t('meter_parcial')}</option>
@@ -960,7 +1022,7 @@ export default function BoardVisualizer({
               <tbody>
                 {pias.map((pia, idx) => {
                   const data = circuitData[pia.id] || { label: '', usage: '', power: '', voltage: '230', section: '1.5', tube: '16', length: '15', vdropPercent: null };
-                  const vdropWarn = data.vdropPercent !== null && data.vdropPercent > 3.0;
+                  const vdropWarn = data.vdropPercent !== null && data.vdropPercent > data.vdropLimit;
                   return (
                     <tr key={pia.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)', background: data.autoSuggested ? 'rgba(234, 179, 8, 0.06)' : 'transparent' }}>
                       <td style={{ padding: '6px', fontWeight: 'bold', color: '#c084fc' }}>{data.label}</td>
@@ -1440,7 +1502,7 @@ export default function BoardVisualizer({
                         kind: 'rcd',
                         selective: group.rcd.selective,
                       })}
-                      <g {...getDraggableProps(`rcd-${groupIdx}`)}>
+                      <g {...getDraggableProps(`rcd-${group.rcd.id}`, `rcd-${groupIdx}`)}>
                         <rect x={rcdX + 20} y={214} width={135} height={36} fill="none" pointerEvents="all" className="svg-draggable-label" />
                         <text x={rcdX + 24} y={228} fontSize="11" fontWeight="bold" fill="#111827" className="svg-draggable-label">{rcdLabel}</text>
                         <text x={rcdX + 24} y={243} fontSize="10.5" fill="#374151" className="svg-draggable-label">{rcdDetail}</text>
@@ -1477,7 +1539,7 @@ export default function BoardVisualizer({
                               fontSize="9.5"
                               fill="#111827"
                             >
-                              {`(${polesCount}x${data.section || '?'})+${dStrings.earthConductor}x${data.section || '?'}mm²${mainFeedData.material}`}
+                              {`(${polesCount}x${data.section || '?'})+${dStrings.earthConductor}x${data.section || '?'}mm²Cu`}
                             </text>
                             <text
                               x={cX + 16}

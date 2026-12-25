@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
+  isLightingCircuit,
   DEFAULT_DIAGRAM_LANG,
   DIAGRAM_STRINGS,
   getIecIcon,
@@ -111,4 +112,13 @@ test('getIecIcon maps circuit types and shape names to expected semantic load sy
   assert.equal(getIecIcon('VE1', '#111827').shape, 'ev');
   assert.equal(getIecIcon('C13 Recarga V.E.', '#111827').shape, 'ev');
   assert.equal(getIecIcon('pv', '#d97706').color, '#d97706');
+});
+
+test('isLightingCircuit recognises lighting in plain words, not sockets or motors', () => {
+  ['C1 Alumbrado', 'C6', 'EM1', 'Luces jardín', 'LED escaparate', 'Luminarias', 'Lampes', 'Éclairage'].forEach((c) => {
+    assert.equal(isLightingCircuit(c), true, c);
+  });
+  ['C2 Tomas', 'Frío', 'Compresor', 'VE1', 'Aluminio'].forEach((c) => {
+    assert.equal(isLightingCircuit(c), false, c);
+  });
 });

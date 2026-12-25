@@ -66,3 +66,15 @@ test('parses explicit power (W) and voltage (V) tokens on PIA nodes', () => {
   assert.equal(pia.power, '4200');
   assert.equal(pia.voltage, '400');
 });
+
+test('groupCircuitsByRcd says which circuits came before the first RCD, and when the RCD is assumed', () => {
+  const [first] = groupCircuitsByRcd(parseUnifilarText('[PIA:10A] -> C1\n[RCD:40A:30mA]\n[PIA:16A] -> C2'));
+  assert.deepEqual(first.beforeRcd.map((p) => p.target), ['C1']);
+  assert.equal(first.assumed, undefined);
+
+  const [none] = groupCircuitsByRcd(parseUnifilarText('[PIA:10A] -> C1'));
+  assert.equal(none.assumed, true);
+
+  const [normal] = groupCircuitsByRcd(parseUnifilarText('[RCD:40A:30mA]\n[PIA:16A] -> C2'));
+  assert.equal(normal.beforeRcd, undefined);
+});

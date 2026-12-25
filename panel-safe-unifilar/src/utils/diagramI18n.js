@@ -227,6 +227,15 @@ export function resolveIecShape(circuitOrType) {
   return 'socket';
 }
 
+/** Lighting keeps the 3% voltage-drop limit in every kind of installation (ITC-BT-19). */
+export function isLightingCircuit(circuitOrType) {
+  const shape = resolveIecShape(circuitOrType);
+  if (shape === 'lighting' || shape === 'emergency') return true;
+  // Everyday words the symbol lookup does not know, so it would call them sockets.
+  return shape === 'socket'
+    && /\b(?:luz|luces|led|lights?|lampes?|l[aá]mparas?|focos?)\b|\blumin/i.test(String(circuitOrType || ''));
+}
+
 /**
  * Returns a semantic load symbol descriptor for BoardVisualizer.
  */

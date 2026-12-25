@@ -19,11 +19,19 @@ export const MIN_DI_SECTION = {
   Al: 10,
 };
 
+// ITC-BT-15 section 3. The stricter limit is for meters spread over several places,
+// because there the LGA is allowed 1% (ITC-BT-14); with all meters together it is 0.5%.
 export const DI_VDROP_LIMITS = {
-  cpm: 1.5,
-  parcial: 1.0,
-  centralizado: 0.5,
+  cpm: 1.5, // single user, no LGA
+  parcial: 0.5, // meters concentrated in more than one place
+  centralizado: 1.0, // meters totally concentrated
 };
+
+// ITC-BT-19 section 2.2.2: 3% for every circuit in a dwelling; elsewhere 3% for lighting
+// and 5% for the rest.
+export function getInteriorVdropLimit({ installationUse = 'vivienda', isLighting = false } = {}) {
+  return installationUse === 'otros' && !isLighting ? 5.0 : 3.0;
+}
 
 export const BASE_AMPACITIES = {
   Cu: {
@@ -173,6 +181,20 @@ export function getAmpacity({
   };
 }
 
+/**
+ * Current a circuit's cable can carry, on the assumptions used for every interior
+ * circuit: copper, PVC, 30 C, method B1 (B2 when three-phase).
+ */
+export function getInteriorAmpacity({ sectionMm2, phase = 'single' }) {
+  return getAmpacity({
+    material: 'Cu',
+    insulation: 'PVC',
+    method: phase === 'three' ? 'B2' : 'B1',
+    sectionMm2,
+    phase,
+  });
+}
+
 export function calculateDiSummary(diConfig = {}) {
   const {
     phase = 'single',
@@ -237,6 +259,8 @@ export function evaluatePanelCompliance({
   rcdGroups = [],
   circuitResults = [],
   fvData = null,
+  circuitsBeforeRcd = [],
+  rcdAssumed = false,
 } = {}) {
   const warnings = [];
 
@@ -285,7 +309,8 @@ export function evaluatePanelCompliance({
 
   const interiorLimit = supplyConfig.interiorVdropLimit ?? 3.0;
   circuitResults.forEach((c) => {
-    if (c.vdropPercent !== null && c.vdropPercent > interiorLimit) {
+    const limit = c.vdropLimit ?? interiorLimit;
+    if (c.vdropPercent !== null && c.vdropPercent > limit) {
       warnings.push({
         code: 'ITC-BT-19',
         severity: 'warning',
@@ -293,11 +318,36 @@ export function evaluatePanelCompliance({
         params: {
           label: c.label,
           vdrop: c.vdropPercent.toFixed(2),
-          limit: interiorLimit.toFixed(1),
+          limit: limit.toFixed(1),
+        },
+      });
+    }
+    if (c.ratingAmps && c.ampacityAmps && c.ratingAmps > c.ampacityAmps) {
+      warnings.push({
+        code: 'ITC-BT-22',
+        severity: 'error',
+        key: 'circuit_ampacity',
+        params: {
+          label: c.label,
+          rating: c.ratingAmps,
+          section: c.sectionMm2,
+          iz: c.ampacityAmps.toFixed(1),
+          method: c.ampacityMethod,
         },
       });
     }
   });
+
+  if (rcdAssumed) {
+    warnings.push({ code: 'ITC-BT-24', severity: 'error', key: 'rcd_assumed', params: {} });
+  } else if (circuitsBeforeRcd.length > 0) {
+    warnings.push({
+      code: 'ITC-BT-24',
+      severity: 'error',
+      key: 'circuits_before_rcd',
+      params: { labels: circuitsBeforeRcd.join(', ') },
+    });
+  }
 
   rcdGroups.forEach((g, idx) => {
     const count = g.children?.length || 0;
