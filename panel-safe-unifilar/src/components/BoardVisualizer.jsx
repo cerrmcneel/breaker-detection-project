@@ -1038,7 +1038,7 @@ export default function BoardVisualizer({
                           type="text"
                           value={data.usage}
                           onChange={(e) => handleCellChange(pia.id, 'usage', e.target.value)}
-                          style={{ ...COMPACT_INPUT_STYLE, width: '100%' }}
+                          style={{ ...COMPACT_INPUT_STYLE, width: '100%', minWidth: '215px' }}
                         />
                       </td>
                       <td style={{ padding: '6px' }}>
