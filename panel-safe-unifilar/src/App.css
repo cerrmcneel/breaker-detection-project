@@ -83,7 +83,8 @@
 /* Main Grid */
 .app-main-grid {
   display: grid;
-  grid-template-columns: 420px 1fr;
+  /* minmax(0, …): a plain 1fr never gets narrower than the circuit table. */
+  grid-template-columns: 420px minmax(0, 1fr);
   gap: 30px;
   flex-grow: 1;
   margin-bottom: 40px;
@@ -91,7 +92,7 @@
 
 @media (max-width: 1100px) {
   .app-main-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1180,7 +1181,7 @@ input:focus-visible + .output-lang-pill {
 
 .cie-sections-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 12px;
 }
 
@@ -1235,4 +1236,45 @@ input:focus-visible + .output-lang-pill {
 
 .cie-status-warn {
   color: #fde047 !important;
+}
+
+/* --- Phones: the header wraps, and the cards use the full width --- */
+@media screen and (max-width: 720px) {
+  .app-shell {
+    padding: 0 16px;
+  }
+
+  .app-header {
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 16px 0;
+    margin-bottom: 20px;
+  }
+
+  .nav-links {
+    order: 3;
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .nav-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .recovery-toast,
+  .recovery-toast-actions {
+    flex-wrap: wrap;
+    flex-shrink: 1;
+  }
+
+  .diagram-stack {
+    padding: 10px !important;
+  }
+
+  .diagram-editor-table select,
+  .diagram-editor-table input {
+    max-width: 100%;
+  }
 }
