@@ -49,3 +49,27 @@ export function exportSvgToImage(svgElement, filename, format = 'png', scale = 2
   
   img.src = url;
 }
+
+/**
+ * Client-side vector SVG file download.
+ */
+export function exportSvgToFile(svgElement, filename) {
+  if (!svgElement) return;
+
+  const serializer = new XMLSerializer();
+  let svgString = serializer.serializeToString(svgElement);
+  if (!svgString.startsWith('<?xml')) {
+    svgString = '<?xml version="1.0" encoding="UTF-8"?>\n' + svgString;
+  }
+
+  const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(svgBlob);
+
+  const link = document.createElement('a');
+  link.download = `${filename}.svg`;
+  link.href = url;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

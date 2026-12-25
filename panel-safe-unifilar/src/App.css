@@ -674,7 +674,8 @@ input:focus-visible + .output-lang-pill {
   .output-lang-note,
   .disclaimer-banner,
   .diagram-editor-table,
-  .visualizer-header-row {
+  .visualizer-header-row,
+  .no-print {
     display: none !important;
   }
 
@@ -743,4 +744,92 @@ input:focus-visible + .output-lang-pill {
     size: A4 landscape;
     margin: 1cm;
   }
+}
+
+.title-block-fields {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.title-block-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.checkbox-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.rebt-metrics-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.rebt-metric-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e5e7eb;
+}
+
+.rebt-metric-pill.ok {
+  border-color: rgba(34, 197, 94, 0.45);
+  background: rgba(34, 197, 94, 0.08);
+}
+
+.rebt-metric-pill.warn {
+  border-color: rgba(234, 179, 8, 0.55);
+  background: rgba(234, 179, 8, 0.12);
+  color: #fde047;
+}
+
+.rebt-avisos-list {
+  margin: 10px 0 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: #fcd34d;
+}
+
+.rebt-ok-banner {
+  margin: 10px 0 0 0;
+  font-size: 0.78rem;
+  color: #86efac;
+}
+
+.vdrop-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.vdrop-badge.ok {
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.1);
+}
+
+.vdrop-badge.warn {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.18);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  font-weight: 700;
 }
