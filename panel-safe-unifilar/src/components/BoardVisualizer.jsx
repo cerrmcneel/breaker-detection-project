@@ -1,13 +1,20 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch';
-import { exportSvgToFile, exportSvgToImage } from '../utils/Exporter';
+import {
+  buildMtdScheduleRows,
+  downloadMtdScheduleCsv,
+  exportSvgToFile,
+  exportSvgToImage,
+  formatMtdScheduleTsv,
+} from '../utils/Exporter';
 import rebtDefaults from '../config/rebt_defaults.json';
 import { useLanguage } from '../i18n.jsx';
-import { groupCircuitsByRcd } from '../parser/diagramParser';
+import { groupCircuitsByRcd, parseUnifilarText } from '../parser/diagramParser';
 import {
   DEFAULT_DIAGRAM_LANG,
   DIAGRAM_LANGS,
   DIAGRAM_STRINGS,
+  getIecIcon,
   is16A,
   resolveCircuitSpecs,
 } from '../utils/diagramI18n';
@@ -17,6 +24,14 @@ import {
   evaluatePanelCompliance,
   parseNumericValue,
 } from '../utils/rebtCalculator';
+import {
+  addCircuit,
+  deleteCircuit,
+  moveCircuit,
+  parseFvData,
+  remapManualValues,
+  splitCircuit,
+} from '../utils/shorthandEditor';
 
 const WARNING_KEY_MAP = {
   di_min_section: 'warn_di_min_section',
@@ -26,6 +41,7 @@ const WARNING_KEY_MAP = {
   rcd_max_circuits: 'warn_rcd_max_circuits',
   iga_icc: 'warn_iga_icc',
   earth_touch_voltage: 'warn_earth_touch',
+  fv_over_10kw: 'warn_fv_over_10kw',
 };
 
 const COMPACT_INPUT_STYLE = {
@@ -49,6 +65,9 @@ const LABEL_COL_STYLE = {
 // while allowing the user to switch the diagram output between ES, EN, and FR.
 export default function BoardVisualizer({
   parsedNodes,
+  textCode = '',
+  onTextChange = null,
+  manualResetKey = 0,
   selectedRegion = '',
   metadataValues = {},
   titleBlockData = {},
@@ -69,9 +88,19 @@ export default function BoardVisualizer({
   const rcdGroups = groups.filter(g => g.children.length > 0);
   const emptyRcdCount = groups.length - rcdGroups.length;
   const pias = rcdGroups.flatMap(g => g.children);
+  const fvData = parseFvData(textCode);
+  const hasFv1Circuit = pias.some((p) => /\bFV1\b/i.test(p.target || ''));
+  const showFvBranch = hasFv1Circuit || Boolean(fvData);
 
   // 2. EDITABLE CIRCUIT CHARACTERISTICS & ENVELOPE STATE
   const [manualValues, setManualValues] = useState({});
+  const [newCircuitType, setNewCircuitType] = useState('C2');
+  const [mtdOpen, setMtdOpen] = useState(false);
+  const [copiedTsv, setCopiedTsv] = useState(false);
+
+  useEffect(() => {
+    setManualValues({});
+  }, [manualResetKey]);
 
   const [mainFeedData, setMainFeedData] = useState({
     supplyPhase: null, // null = auto from IGA poles ('single' | 'three')
@@ -143,6 +172,7 @@ export default function BoardVisualizer({
       label: circuitData[p.id]?.label || p.id,
       vdropPercent: circuitData[p.id]?.vdropPercent ?? null,
     })),
+    fvData,
   });
 
   const handleCellChange = (id, field, value) => {
@@ -151,6 +181,92 @@ export default function BoardVisualizer({
 
   const handleMainFeedChange = (field, value) => {
     setMainFeedData(prev => ({ ...prev, [field]: value }));
+  };
+
+  const getOverridesByIndex = () => pias.map((p) => manualValues[p.id]);
+
+  const applyCircuitMutation = (nextCode, action) => {
+    const nextGroups = groupCircuitsByRcd(parseUnifilarText(nextCode)).filter((g) => g.children.length > 0);
+    const nextPias = nextGroups.flatMap((g) => g.children);
+    const oldIds = pias.map((p) => p.id);
+    const newIds = nextPias.map((p) => p.id);
+    setManualValues((prev) => remapManualValues(oldIds, newIds, prev, action));
+    onTextChange(nextCode);
+  };
+
+  const handleAddCircuit = () => {
+    if (!onTextChange) return;
+    onTextChange(addCircuit(textCode, newCircuitType, rebtDefaults));
+  };
+
+  const handleMoveCircuit = (fromIdx, toIdx) => {
+    if (!onTextChange || Number.isNaN(toIdx) || fromIdx === toIdx) return;
+    const nextCode = moveCircuit(textCode, fromIdx, toIdx, getOverridesByIndex());
+    applyCircuitMutation(nextCode, { type: 'move', fromIndex: fromIdx, toIndex: toIdx });
+  };
+
+  const handleSplitCircuit = (idx, currentLength) => {
+    if (!onTextChange) return;
+    const nextCode = splitCircuit(textCode, idx, currentLength, getOverridesByIndex());
+    applyCircuitMutation(nextCode, { type: 'split', index: idx });
+  };
+
+  const handleDeleteCircuit = (idx) => {
+    if (!onTextChange) return;
+    const nextCode = deleteCircuit(textCode, idx, getOverridesByIndex());
+    applyCircuitMutation(nextCode, { type: 'delete', index: idx });
+  };
+
+  const mtdHeaders = [
+    t('mtd_col_rcd'),
+    t('mtd_col_circuit'),
+    t('mtd_col_type'),
+    t('mtd_col_power'),
+    t('mtd_col_section'),
+    t('mtd_col_tube'),
+    t('mtd_col_length'),
+    t('mtd_col_idn'),
+    t('mtd_col_usage'),
+  ];
+
+  const handleCopyTsv = async () => {
+    const rows = buildMtdScheduleRows(rcdGroups, circuitData, dStrings.rcdShort);
+    const tsv = formatMtdScheduleTsv(rows, mtdHeaders);
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(tsv);
+      } else {
+        throw new Error('Clipboard API unavailable');
+      }
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = tsv;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopiedTsv(true);
+    setTimeout(() => setCopiedTsv(false), 2000);
+  };
+
+  const handleDownloadCsv = () => {
+    const rows = buildMtdScheduleRows(rcdGroups, circuitData, dStrings.rcdShort);
+    downloadMtdScheduleCsv(rows, mtdHeaders, 'tabla_circuitos_mtd.csv');
+  };
+
+  const renderIecIcon = (icon, x, y, testId) => {
+    const { tag, attrs, shape } = icon;
+    return (
+      <g transform={`translate(${x}, ${y})`} data-testid={testId} data-shape={shape}>
+        {tag === 'circle' && <circle {...attrs} />}
+        {tag === 'rect' && <rect {...attrs} />}
+        {tag === 'polygon' && <polygon {...attrs} />}
+      </g>
+    );
   };
 
   // 3. LAYOUT MATHEMATICS (keep svgHeight = 930 for 1-page A4 landscape @media print)
@@ -493,10 +609,11 @@ export default function BoardVisualizer({
                   <th scope="col" style={{ padding: '8px' }}>{t('col_tube')}</th>
                   <th scope="col" style={{ padding: '8px' }}>{t('col_length')}</th>
                   <th scope="col" style={{ padding: '8px' }}>{t('col_vdrop')}</th>
+                  <th scope="col" style={{ padding: '8px' }}>{t('col_actions')}</th>
                 </tr>
               </thead>
               <tbody>
-                {pias.map((pia) => {
+                {pias.map((pia, idx) => {
                   const data = circuitData[pia.id] || { label: '', usage: '', power: '', voltage: '230', section: '1.5', tube: '16', length: '15', vdropPercent: null };
                   const vdropWarn = data.vdropPercent !== null && data.vdropPercent > 3.0;
                   return (
@@ -567,12 +684,164 @@ export default function BoardVisualizer({
                           {data.vdropPercent !== null ? `${data.vdropPercent.toFixed(2)}%${vdropWarn ? ' !' : ''}` : '—'}
                         </span>
                       </td>
+                      <td style={{ padding: '6px' }}>
+                        <div className="circuit-row-actions">
+                          <select
+                            className="circuit-move-select"
+                            data-testid={`move-circuit-${idx}`}
+                            aria-label={`${t('move_to_placeholder')} ${data.label}`}
+                            value=""
+                            onChange={(e) => {
+                              if (e.target.value !== '') {
+                                handleMoveCircuit(idx, Number(e.target.value));
+                              }
+                            }}
+                          >
+                            <option value="">{t('move_to_placeholder')}</option>
+                            {pias.map((_, pos) => (
+                              <option key={pos} value={pos} disabled={pos === idx}>
+                                {t('move_to_pos', { pos: pos + 1 })}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            className="circuit-action-btn"
+                            data-testid={`split-circuit-${idx}`}
+                            onClick={() => handleSplitCircuit(idx, data.length)}
+                          >
+                            {t('btn_split')}
+                          </button>
+                          <button
+                            type="button"
+                            className="circuit-action-btn circuit-delete-btn"
+                            data-testid={`delete-circuit-${idx}`}
+                            onClick={() => handleDeleteCircuit(idx)}
+                          >
+                            {t('btn_delete')}
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
+
+            {/* No-syntax Add Circuit bar */}
+            <div className="circuit-table-actions" data-testid="circuit-table-actions">
+              <select
+                className="add-circuit-select"
+                data-testid="add-circuit-type-select"
+                aria-label={t('select_circuit_type')}
+                value={newCircuitType}
+                onChange={(e) => setNewCircuitType(e.target.value)}
+              >
+                {Object.keys(rebtDefaults).map((code) => {
+                  const label = rebtDefaults[code][`name_${lang}`] || rebtDefaults[code].name;
+                  return (
+                    <option key={code} value={code}>
+                      {code} — {label} ({rebtDefaults[code].mcb})
+                    </option>
+                  );
+                })}
+              </select>
+              <button
+                type="button"
+                className="macro-btn main-head-btn"
+                data-testid="add-circuit-btn"
+                onClick={handleAddCircuit}
+              >
+                + {t('btn_add_circuit')}
+              </button>
+            </div>
           </div>
+
+          {/* 4D. COLLAPSIBLE MTD CIRCUIT SCHEDULE EXPORT (collapsed by default, .no-print) */}
+          <details
+            className="diagram-editor-table no-print mtd-schedule-details"
+            data-testid="mtd-schedule-details"
+            open={mtdOpen}
+            onToggle={(e) => setMtdOpen(e.currentTarget.open)}
+          >
+            <summary className="mtd-schedule-summary" data-testid="mtd-schedule-summary">
+              <span>{t('mtd_schedule_title')}</span>
+              <span className="mtd-schedule-count">({pias.length})</span>
+            </summary>
+            {mtdOpen && (
+              <div className="mtd-schedule-body">
+                <div className="mtd-export-actions">
+                  <button
+                    type="button"
+                    className="macro-btn main-head-btn"
+                    data-testid="mtd-copy-tsv-btn"
+                    onClick={handleCopyTsv}
+                  >
+                    {copiedTsv ? t('mtd_copied_tsv') : t('mtd_copy_tsv')}
+                  </button>
+                  <button
+                    type="button"
+                    className="macro-btn main-head-btn"
+                    data-testid="mtd-download-csv-btn"
+                    onClick={handleDownloadCsv}
+                  >
+                    {t('mtd_download_csv')}
+                  </button>
+                </div>
+                <table className="mtd-schedule-table" data-testid="mtd-schedule-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">{t('mtd_col_circuit')}</th>
+                      <th scope="col">{t('mtd_col_type')}</th>
+                      <th scope="col">{t('mtd_col_power')}</th>
+                      <th scope="col">{t('mtd_col_section')}</th>
+                      <th scope="col">{t('mtd_col_tube')}</th>
+                      <th scope="col">{t('mtd_col_length')}</th>
+                      <th scope="col">{t('mtd_col_idn')}</th>
+                      <th scope="col">{t('mtd_col_usage')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rcdGroups.map((group, groupIdx) => {
+                      const isSi = group.rcd.type?.toUpperCase() === 'RCD_SI' || group.rcd.class === 'RCD_SI';
+                      const sens = group.rcd.sensitivity || '30mA';
+                      const rcdRating = group.rcd.rating || '40A';
+                      const baseDetail = rcdRating.includes(sens) ? rcdRating : `${rcdRating} / ${sens}`;
+                      const rcdTypeTag = [group.rcd.rcdType, group.rcd.selective ? 'S' : ''].filter(Boolean).join(' ');
+                      const groupHeader = `${dStrings.rcdShort} ${groupIdx + 1}${isSi ? ' SI' : ''} — ${baseDetail}${rcdTypeTag ? ` (${rcdTypeTag})` : ''}`;
+
+                      return (
+                        <React.Fragment key={`mtd-group-${groupIdx}`}>
+                          <tr className="mtd-rcd-group-row">
+                            <td colSpan={8}>{groupHeader}</td>
+                          </tr>
+                          {group.children.map((pia) => {
+                            const data = circuitData[pia.id] || {};
+                            const curve = pia.curve || 'C';
+                            const rating = pia.rating || '16A';
+                            const poles = pia.poles || '2P';
+                            const typeLabel = rating.startsWith(curve) ? `${rating} ${poles}` : `${curve}${rating} ${poles}`;
+                            return (
+                              <tr key={`mtd-${pia.id}`}>
+                                <td>{data.label || pia.target || pia.id}</td>
+                                <td>{typeLabel}</td>
+                                <td>{data.power ? `${data.power} W` : '?'}</td>
+                                <td>{data.section ? `${data.section} mm²` : '?'}</td>
+                                <td>{data.tube ? `Ø${data.tube} mm` : '?'}</td>
+                                <td>{data.length ? `${data.length} m` : '?'}</td>
+                                <td>{sens}</td>
+                                <td>{data.usage || ''}</td>
+                              </tr>
+                            );
+                          })}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </details>
 
           {/* 5. Crisp, High-Contrast SVG Drawing (Black/White for submission) */}
           <div style={{ background: '#ffffff', padding: '16px', borderRadius: '8px', boxShadow: 'inset 0 0 10px rgba(0,0,0,0.1)' }}>
@@ -655,6 +924,38 @@ export default function BoardVisualizer({
                     {mainFeedData.earthingSystem}{mainFeedData.earthResistance ? ` ${mainFeedData.earthResistance}Ω` : ''} · PE {mainFeedData.peSpec}
                   </text>
                 </>
+              )}
+
+              {/* 5A-FV. LEFT-SIDE AUTOCONSUMO SOLAR PV BRANCH (x = 95) */}
+              {showFvBranch && (
+                <g data-testid="svg-fv-branch">
+                  <text x={95} y={24} fontSize="10" fontWeight="bold" textAnchor="middle" fill="#000000">
+                    {dStrings.fvBranchTitle}
+                  </text>
+                  <text x={95} y={38} fontSize="9.5" textAnchor="middle" fill="#000000">
+                    {dStrings.fvLabel}{fvData?.powerLabel ? ` · ${fvData.powerLabel}` : ''}
+                  </text>
+                  <line x1={95} y1={66} x2={95} y2={180} stroke="#000000" strokeWidth="2" />
+                  <circle cx={95} cy={180} r={4} fill="#000000" />
+                  {renderIecIcon(getIecIcon('triangle', '#000000'), 95, 58, 'svg-fv-icon')}
+                  <text x={110} y={62} fontSize="10" fontWeight="bold" fill="#000000">
+                    {fvData?.target || 'FV1'} ({dStrings.fvShort})
+                  </text>
+                  {fvData && (
+                    <g data-testid="svg-fv-bidirectional">
+                      <rect x={75} y={92} width={40} height={24} fill="#ffffff" stroke="#000000" strokeWidth="1.5" />
+                      <text x={95} y={108} fontSize="9" fontWeight="bold" textAnchor="middle" fill="#000000">
+                        ⇄ kWh
+                      </text>
+                      <text x={122} y={103} fontSize="9.5" fontWeight="bold" fill="#000000">
+                        {dStrings.fvBidirectional}
+                      </text>
+                      <text x={122} y={116} fontSize="9" fill="#000000">
+                        {dStrings.fvRegulation}{fvData.rating ? ` · ${fvData.rating}` : ''}
+                      </text>
+                    </g>
+                  )}
+                </g>
               )}
 
               {/* 5B. MAIN BUSBAR (Thick Horizontal Line) */}
@@ -746,6 +1047,8 @@ export default function BoardVisualizer({
                               {`${dStrings.conduitPrefix}Ø${data.tube || '?'}mm`}
                             </text>
 
+                            {renderIecIcon(getIecIcon(`${data.label} ${data.usage}`, '#000000'), cX, 570, `iec-load-icon-${globalIdx}`)}
+
                             <path d={`M ${cX - 4} 592 L ${cX} 600 L ${cX + 4} 592 Z`} fill="#000000" />
                           </g>
                         );
@@ -822,7 +1125,7 @@ export default function BoardVisualizer({
 
                       return (
                         <g key={pia.id} stroke="none" fill="#000000" fontSize="10" textAnchor="middle">
-                          <text x={colX} y={tableY + 0 * rowH + 20}>
+                          <text x={colX} y={tableY + 20}>
                             {data.usage.length > 24 ? data.usage.substring(0, 22) + '..' : data.usage}
                           </text>
                           <text x={colX} y={tableY + 1 * rowH + 20}>{data.power || '?'} W</text>

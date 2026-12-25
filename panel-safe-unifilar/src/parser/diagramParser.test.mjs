@@ -55,3 +55,14 @@ test('parses curve, breaking capacity, multi-pole, RCD type/S/SI, length, and PV
   const fv = nodes.find((n) => n.type === 'FV');
   assert.equal(fv.powerKw, '5kW');
 });
+
+test('parses explicit power (W) and voltage (V) tokens on PIA nodes', () => {
+  const nodes = parseUnifilarText('[PIA:16A:4mm:T25:22.5m:4200W:400V] -> C2');
+  const pia = nodes.find((n) => n.type === 'PIA');
+  assert.equal(pia.rating, '16A');
+  assert.equal(pia.cable, '4mm');
+  assert.equal(pia.tube, 'T25');
+  assert.equal(pia.length, '22.5');
+  assert.equal(pia.power, '4200');
+  assert.equal(pia.voltage, '400');
+});

@@ -73,3 +73,94 @@ export function exportSvgToFile(svgElement, filename) {
   document.body.removeChild(link);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/**
+ * Builds flat MTD circuit schedule rows grouped by RCD for TSV/CSV export.
+ */
+export function buildMtdScheduleRows(rcdGroups, circuitData, rcdShortLabel = 'ID') {
+  const rows = [];
+  (rcdGroups || []).forEach((group, groupIdx) => {
+    const isSi = group.rcd?.type?.toUpperCase() === 'RCD_SI' || group.rcd?.class === 'RCD_SI';
+    const sens = group.rcd?.sensitivity || '30mA';
+    const rcdRating = group.rcd?.rating || '40A';
+    const baseDetail = rcdRating.includes(sens) ? rcdRating : `${rcdRating} / ${sens}`;
+    const rcdTypeTag = [group.rcd?.rcdType, group.rcd?.selective ? 'S' : ''].filter(Boolean).join(' ');
+    const rcdGroupName = `${rcdShortLabel} ${groupIdx + 1}${isSi ? ' SI' : ''} — ${baseDetail}${rcdTypeTag ? ` (${rcdTypeTag})` : ''}`;
+
+    (group.children || []).forEach((pia) => {
+      const data = circuitData[pia.id] || {};
+      const curve = pia.curve || 'C';
+      const rating = pia.rating || '16A';
+      const poles = pia.poles || '2P';
+      const typeLabel = rating.startsWith(curve) ? `${rating} ${poles}` : `${curve}${rating} ${poles}`;
+
+      rows.push({
+        rcdGroup: rcdGroupName,
+        circuit: data.label || pia.target || pia.id,
+        type: typeLabel,
+        power: data.power ? `${data.power} W` : '?',
+        section: data.section ? `${data.section} mm²` : '?',
+        tube: data.tube ? `Ø${data.tube} mm` : '?',
+        length: data.length ? `${data.length} m` : '?',
+        idn: sens,
+        usage: data.usage || '',
+      });
+    });
+  });
+  return rows;
+}
+
+function escapeCsvCell(value) {
+  const str = String(value ?? '');
+  if (/[",\r\n;]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function formatMtdScheduleTsv(rows, headers) {
+  const headerLine = headers.join('\t');
+  const dataLines = rows.map((r) => [
+    r.rcdGroup,
+    r.circuit,
+    r.type,
+    r.power,
+    r.section,
+    r.tube,
+    r.length,
+    r.idn,
+    r.usage,
+  ].map((v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ')).join('\t'));
+  return [headerLine, ...dataLines].join('\n');
+}
+
+export function formatMtdScheduleCsv(rows, headers) {
+  const headerLine = headers.map(escapeCsvCell).join(';');
+  const dataLines = rows.map((r) => [
+    r.rcdGroup,
+    r.circuit,
+    r.type,
+    r.power,
+    r.section,
+    r.tube,
+    r.length,
+    r.idn,
+    r.usage,
+  ].map(escapeCsvCell).join(';'));
+  // UTF-8 BOM + semicolon delimiter for Spanish Excel compatibility
+  return `\uFEFF${[headerLine, ...dataLines].join('\r\n')}`;
+}
+
+export function downloadMtdScheduleCsv(rows, headers, filename = 'tabla_circuitos_mtd.csv') {
+  const csvContent = formatMtdScheduleCsv(rows, headers);
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+
+  const link = document.createElement('a');
+  link.download = filename;
+  link.href = url;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

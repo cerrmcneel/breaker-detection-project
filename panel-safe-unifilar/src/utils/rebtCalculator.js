@@ -236,6 +236,7 @@ export function evaluatePanelCompliance({
   supplyConfig = {},
   rcdGroups = [],
   circuitResults = [],
+  fvData = null,
 } = {}) {
   const warnings = [];
 
@@ -347,6 +348,17 @@ export function evaluatePanelCompliance({
         },
       });
     }
+  }
+
+  if (fvData && fvData.under10kW === false && fvData.totalPowerKw !== null) {
+    warnings.push({
+      code: 'ITC-BT-04',
+      severity: 'warning',
+      key: 'fv_over_10kw',
+      params: {
+        powerKw: fvData.totalPowerKw,
+      },
+    });
   }
 
   return warnings;

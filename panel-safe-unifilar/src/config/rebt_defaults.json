@@ -49,6 +49,76 @@
     "cable": "2.5mm²",
     "tube": "20mm"
   },
+  "C6": {
+    "name": "Alumbrado adicional",
+    "name_es": "Alumbrado adicional",
+    "name_en": "Additional Lighting",
+    "name_fr": "Éclairage supplémentaire",
+    "power": "2300",
+    "mcb": "10A",
+    "cable": "1.5mm²",
+    "tube": "18mm"
+  },
+  "C7": {
+    "name": "Tomas adicionales",
+    "name_es": "Tomas adicionales",
+    "name_en": "Additional General Sockets",
+    "name_fr": "Prises supplémentaires",
+    "power": "3450",
+    "mcb": "16A",
+    "cable": "2.5mm²",
+    "tube": "20mm"
+  },
+  "C8": {
+    "name": "Calefacción",
+    "name_es": "Calefacción",
+    "name_en": "Electric Heating",
+    "name_fr": "Chauffage électrique",
+    "power": "5750",
+    "mcb": "25A",
+    "cable": "6mm²",
+    "tube": "25mm"
+  },
+  "C9": {
+    "name": "Aire acondicionado",
+    "name_es": "Aire acondicionado",
+    "name_en": "Air Conditioning",
+    "name_fr": "Climatisation",
+    "power": "5750",
+    "mcb": "25A",
+    "cable": "6mm²",
+    "tube": "25mm"
+  },
+  "C10": {
+    "name": "Secadora",
+    "name_es": "Secadora",
+    "name_en": "Tumble Dryer",
+    "name_fr": "Sèche-linge",
+    "power": "3450",
+    "mcb": "16A",
+    "cable": "2.5mm²",
+    "tube": "20mm"
+  },
+  "C11": {
+    "name": "Automatización / Domótica",
+    "name_es": "Automatización / Domótica",
+    "name_en": "Home Automation",
+    "name_fr": "Domotique",
+    "power": "2300",
+    "mcb": "10A",
+    "cable": "1.5mm²",
+    "tube": "16mm"
+  },
+  "C12": {
+    "name": "Adicional C3/C4",
+    "name_es": "Adicional C3/C4",
+    "name_en": "Additional C3/C4",
+    "name_fr": "Circuit suppl. C3/C4",
+    "power": "4600",
+    "mcb": "20A",
+    "cable": "4mm²",
+    "tube": "20mm"
+  },
   "C13": {
     "name": "Recarga V.E.",
     "name_es": "Recarga V.E.",
@@ -58,5 +128,47 @@
     "mcb": "16A",
     "cable": "2.5mm²",
     "tube": "25mm"
+  },
+  "FV1": {
+    "name": "Autoconsumo",
+    "name_es": "Autoconsumo",
+    "name_en": "Autoconsumption",
+    "name_fr": "Autoconsommation",
+    "power": "4600",
+    "mcb": "25A",
+    "cable": "6mm²",
+    "tube": "25mm"
+  },
+  "M1": {
+    "name": "Motor",
+    "name_es": "Motor",
+    "name_en": "Motor",
+    "name_fr": "Moteur",
+    "power": "5500",
+    "mcb": "25A",
+    "poles": "3P+N",
+    "voltage": "400",
+    "cable": "6mm²",
+    "tube": "25mm"
+  },
+  "EM1": {
+    "name": "Electrodoméstico multifunción",
+    "name_es": "Electrodoméstico multifunción",
+    "name_en": "Multi-function appliance",
+    "name_fr": "Appareil multifonction",
+    "power": "3450",
+    "mcb": "16A",
+    "cable": "2.5mm²",
+    "tube": "20mm"
+  },
+  "VE1": {
+    "name": "VE",
+    "name_es": "VE",
+    "name_en": "EV",
+    "name_fr": "VÉ",
+    "power": "7360",
+    "mcb": "32A",
+    "cable": "10mm²",
+    "tube": "32mm"
   }
 }

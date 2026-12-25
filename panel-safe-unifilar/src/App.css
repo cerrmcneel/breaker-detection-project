@@ -833,3 +833,156 @@ input:focus-visible + .output-lang-pill {
   border: 1px solid rgba(239, 68, 68, 0.4);
   font-weight: 700;
 }
+
+/* --- Phase 1: Starter Templates, Circuit Controls & MTD Schedule --- */
+.starter-templates-section {
+  border-color: rgba(145, 55, 175, 0.25);
+  background: rgba(145, 55, 175, 0.05);
+}
+
+.starter-templates-hint {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin: -4px 0 8px 0;
+}
+
+.template-btn {
+  background: rgba(145, 55, 175, 0.12);
+  border-color: rgba(145, 55, 175, 0.35);
+  color: #e9d5ff;
+}
+
+.template-btn:hover {
+  background: var(--primary);
+  border-color: var(--primary-light);
+  color: #ffffff;
+}
+
+.circuit-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.circuit-move-select {
+  background: #191722;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: #e5e7eb;
+  padding: 3px 6px;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.circuit-action-btn {
+  background: #191722;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #e5e7eb;
+  font-size: 0.72rem;
+  padding: 3px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.circuit-action-btn:hover {
+  background: rgba(145, 55, 175, 0.35);
+  border-color: rgba(168, 79, 199, 0.7);
+  color: #ffffff;
+}
+
+.circuit-delete-btn {
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+}
+
+.circuit-delete-btn:hover {
+  background: rgba(239, 68, 68, 0.3);
+  border-color: rgba(239, 68, 68, 0.75);
+  color: #ffffff;
+}
+
+.circuit-table-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  flex-wrap: wrap;
+}
+
+.add-circuit-select {
+  background: #191722;
+  border: 1px solid rgba(145, 55, 175, 0.35);
+  color: #e5e7eb;
+  padding: 5px 10px;
+  border-radius: 4px;
+  font-size: 0.78rem;
+}
+
+.mtd-schedule-details {
+  background: #100e16;
+  padding: 14px 16px;
+  border-radius: 8px;
+  border: 1px solid rgba(145, 55, 175, 0.22);
+}
+
+.mtd-schedule-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #d8b4fe;
+  user-select: none;
+}
+
+.mtd-schedule-count {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.mtd-schedule-body {
+  margin-top: 12px;
+  overflow-x: auto;
+}
+
+.mtd-export-actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.mtd-schedule-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+  color: #e5e7eb;
+  text-align: left;
+}
+
+.mtd-schedule-table th,
+.mtd-schedule-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.mtd-schedule-table thead tr {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+  color: #c4b5fd;
+}
+
+.mtd-rcd-group-row td {
+  background: rgba(59, 130, 246, 0.12);
+  color: #93c5fd;
+  font-weight: 700;
+  font-size: 0.76rem;
+  letter-spacing: 0.3px;
+}

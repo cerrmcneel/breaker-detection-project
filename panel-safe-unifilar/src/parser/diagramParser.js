@@ -44,6 +44,8 @@ export function parseUnifilarText(rawText) {
         let rcdType = '';
         let selective = false;
         let length = '';
+        let power = '';
+        let voltage = '';
         let powerKw = '';
         let subtype = '';
         let finalType = type;
@@ -63,6 +65,10 @@ export function parseUnifilarText(rawText) {
             breakingCapacity = part.replace(',', '.');
           } else if (/^\d+(?:[.,]\d+)?kW$/i.test(part)) {
             powerKw = part.replace(',', '.');
+          } else if (/^\d+(?:[.,]\d+)?W$/i.test(part)) {
+            power = part.replace(',', '.').replace(/W$/i, '');
+          } else if (/^\d+V$/i.test(part)) {
+            voltage = `${parseInt(part, 10)}`;
           } else if (/^\d+A$/i.test(part)) {
             rating = `${parseInt(part, 10)}A`;
           } else if (/^(?:1P\+N|3P\+N|\d+P)$/i.test(part)) {
@@ -80,9 +86,9 @@ export function parseUnifilarText(rawText) {
             cable = part;
           } else if (/^(?:T\d+|\d+mm)$/i.test(part)) {
             tube = part;
-          } else if (/^L?(\d+(?:\.\d+)?)m$/i.test(part)) {
-            const lm = part.match(/^L?(\d+(?:\.\d+)?)m$/i);
-            length = lm[1];
+          } else if (/^L?(\d+(?:[.,]\d+)?)m$/i.test(part)) {
+            const lm = part.match(/^L?(\d+(?:[.,]\d+)?)m$/i);
+            length = lm[1].replace(',', '.');
           } else if (/^(?:TIPO\s*[123]|COMBI)$/i.test(part)) {
             subtype = part;
           } else {
@@ -105,6 +111,8 @@ export function parseUnifilarText(rawText) {
           rcdType,
           selective,
           length,
+          power,
+          voltage,
           powerKw,
           subtype,
           raw: seg
