@@ -671,8 +671,29 @@ input:focus-visible + .output-lang-pill {
   .visualizer-title,
   .canvas-footer-summary,
   .diagram-actions-row,
-  .output-lang-note {
+  .output-lang-note,
+  .disclaimer-banner,
+  .diagram-editor-table,
+  .visualizer-header-row {
     display: none !important;
+  }
+
+  .diagram-stack > div {
+    padding: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .diagram-stack {
+    background: none !important;
+    border: none !important;
+    padding: 0 !important;
+  }
+
+  /* The whole drawing on one A4 landscape sheet (277 x 190 mm inside the margins). */
+  .react-transform-component svg {
+    width: 100% !important;
+    height: auto !important;
+    max-height: 180mm;
   }
   
   .app-main-grid {

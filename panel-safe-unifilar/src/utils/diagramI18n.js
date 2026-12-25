@@ -12,6 +12,7 @@ export const DIAGRAM_STRINGS = {
     spdLine2: '(SPD)',
     rcdLabel: 'ID GEN',
     rcdSiLabel: 'ID GEN SI',
+    rcdShort: 'ID',
     piaLabel: 'PIA',
     earthConductor: 'TT',
     rowTitles: ['CONSUMOS', 'Pcal (W)', 'Un (V)', 'Sf (mm²)', 'Tubo (mm)', 'LONGITUD (m)'],
@@ -37,6 +38,7 @@ export const DIAGRAM_STRINGS = {
     spdLine2: '(SPD)',
     rcdLabel: 'RCD MAIN',
     rcdSiLabel: 'RCD SI',
+    rcdShort: 'RCD',
     piaLabel: 'MCB',
     earthConductor: 'PE',
     rowTitles: ['LOAD / CIRCUIT', 'Pcalc (W)', 'Un (V)', 'Cs (mm²)', 'Conduit (mm)', 'LENGTH (m)'],
@@ -62,6 +64,7 @@ export const DIAGRAM_STRINGS = {
     spdLine2: '(SPD)',
     rcdLabel: 'ID GÉN',
     rcdSiLabel: 'ID GÉN SI',
+    rcdShort: 'ID',
     piaLabel: 'Disj.',
     earthConductor: 'PE',
     rowTitles: ['CIRCUITS / USAGES', 'Pcalc (W)', 'Un (V)', 'Section (mm²)', 'Conduit (mm)', 'LONGUEUR (m)'],
@@ -83,19 +86,20 @@ const CANONICAL_REBT_RE = /^(C(?:13|[1-5]))(?:\s*\([^)]*\))?$/i;
 const AUX_REBT_RE = /^(C(?:13|[1-5]))_Aux_(\d+)$/i;
 const GENERIC_CIRCUIT_RE = /^(?:C\d+|C_Circuit_(\d+))$/i;
 
+// A circuit with no rating written is taken as 16 A. A rating we have no
+// defaults for (40 A, 6 A...) returns null, so nothing is guessed for it.
 function detectAmperage(pia) {
-  const rawRating = (pia.rating || '').toUpperCase();
-  if (rawRating.includes('10')) return '10A';
-  if (rawRating.includes('20')) return '20A';
-  if (rawRating.includes('25')) return '25A';
-  if (rawRating.includes('32')) return '32A';
-  return '16A';
+  const match = (pia.rating || '').match(/\d+/);
+  if (!match) return '16A';
+  return ['10', '16', '20', '25', '32'].includes(match[0]) ? `${match[0]}A` : null;
 }
 
 function defaultsForAmp(amp) {
   switch (amp) {
     case '10A':
       return { power: '2300', section: '1.5', tube: '18' };
+    case '16A':
+      return { power: '3450', section: '2.5', tube: '20' };
     case '20A':
       return { power: '4600', section: '4.0', tube: '20' };
     case '25A':
@@ -103,11 +107,12 @@ function defaultsForAmp(amp) {
     case '32A':
       return { power: '7360', section: '10.0', tube: '32' };
     default:
-      return { power: '3450', section: '2.5', tube: '20' };
+      // Left blank for a person to fill in; the drawing shows "?".
+      return { power: '', section: '', tube: '' };
   }
 }
 
-export function resolveCircuitUsage(pia, idx, diagramLang, rebtConfig = {}) {
+export function resolveCircuitUsage(pia, idx, diagramLang, rebtConfig = {}, idx16 = idx) {
   const lang = DIAGRAM_STRINGS[diagramLang] ? diagramLang : DEFAULT_DIAGRAM_LANG;
   const strings = DIAGRAM_STRINGS[lang];
   const targetKey = (pia.target || '').trim();
@@ -135,8 +140,8 @@ export function resolveCircuitUsage(pia, idx, diagramLang, rebtConfig = {}) {
     if (amp === '10A' || amp === '20A' || amp === '25A' || amp === '32A') {
       return strings.usageByAmp[amp];
     }
-    if (idx === 0) return strings.usageByAmp['16A'];
-    if (idx === 1) return strings.usageSecond16A;
+    if (amp === '16A' && idx16 === 0) return strings.usageByAmp['16A'];
+    if (amp === '16A' && idx16 === 1) return strings.usageSecond16A;
     const circuitMatch = targetKey.match(/^C_Circuit_(\d+)$/i);
     const cleanId = circuitMatch ? `C${circuitMatch[1]}` : (targetKey || `C${idx + 1}`);
     return `${strings.circuitPrefix} ${cleanId}`;
@@ -146,7 +151,7 @@ export function resolveCircuitUsage(pia, idx, diagramLang, rebtConfig = {}) {
   return targetKey;
 }
 
-export function resolveCircuitSpecs(pia, idx, diagramLang, rebtConfig = {}) {
+export function resolveCircuitSpecs(pia, idx, diagramLang, rebtConfig = {}, idx16 = idx) {
   const targetKey = (pia.target || '').trim();
   const amp = detectAmperage(pia);
   const ampDefaults = defaultsForAmp(amp);
@@ -182,10 +187,15 @@ export function resolveCircuitSpecs(pia, idx, diagramLang, rebtConfig = {}) {
 
   return {
     label,
-    usage: resolveCircuitUsage(pia, idx, diagramLang, rebtConfig),
+    usage: resolveCircuitUsage(pia, idx, diagramLang, rebtConfig, idx16),
     power,
     voltage: '230',
     section,
     tube,
+    length: '15',
   };
+}
+
+export function is16A(pia) {
+  return detectAmperage(pia) === '16A';
 }

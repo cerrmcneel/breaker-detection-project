@@ -1,14 +1,15 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useRef } from 'react';
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch';
 import { exportSvgToImage } from '../utils/Exporter';
 import rebtDefaults from '../config/rebt_defaults.json';
 import { useLanguage } from '../i18n.jsx';
+import { groupCircuitsByRcd } from '../parser/diagramParser';
 import {
   DEFAULT_DIAGRAM_LANG,
   DIAGRAM_LANGS,
   DIAGRAM_STRINGS,
+  is16A,
   resolveCircuitSpecs,
-  resolveCircuitUsage,
 } from '../utils/diagramI18n';
 
 // NOTE: the SVG diagram ("esquema unifilar") defaults to Spanish ('es') for
@@ -27,74 +28,43 @@ export default function BoardVisualizer({ parsedNodes }) {
   // 1. FILTER AND GROUP NODES
   const iga = parsedNodes.find(n => n.type.toUpperCase() === 'IGA') || { type: 'IGA', rating: '40A', poles: '2P' };
   const spd = parsedNodes.find(n => n.type.toUpperCase() === 'SPD');
-  const rcds = parsedNodes.filter(n => ['RCD', 'RCD_SI'].includes(n.type.toUpperCase()));
-  const pias = parsedNodes.filter(n => ['PIA', 'MCB'].includes(n.type.toUpperCase()));
+  // Circuits grouped under their differentials. Columns, table rows and names all
+  // follow this order, so each sub-busbar spans exactly its own circuits.
+  const groups = groupCircuitsByRcd(parsedNodes);
+  const rcdGroups = groups.filter(g => g.children.length > 0);
+  const emptyRcdCount = groups.length - rcdGroups.length;
+  const pias = rcdGroups.flatMap(g => g.children);
 
-  // Ensure at least one differential group
-  const effectiveRcds = rcds.length > 0 ? rcds : [{ id: 'default-rcd', type: 'RCD', rating: '40A', poles: '2P', sensitivity: '30mA' }];
-
-  // Group PIAs under their parent differentials
-  const rcdGroups = effectiveRcds.map(rcd => {
-    let children = pias.filter(pia => pia.lineIndex === rcd.lineIndex);
-    return { rcd, children };
-  });
-
-  // Assign any leftover PIAs (not inline on the same line as RCDs) to the first RCD group
-  pias.forEach(pia => {
-    const isAssigned = rcdGroups.some(g => g.children.some(c => c.id === pia.id));
-    if (!isAssigned && rcdGroups.length > 0) {
-      rcdGroups[0].children.push(pia);
-    }
-  });
-
-  // 2. STATE FOR EDITABLE CIRCUIT CHARACTERISTICS (THE BOTTOM TABLE DATA)
-  const [circuitData, setCircuitData] = useState({});
+  // 2. EDITABLE CIRCUIT CHARACTERISTICS (THE BOTTOM TABLE DATA)
+  // Only what a person typed into the table is state, keyed by node id.
+  const [manualValues, setManualValues] = useState({});
 
   // Main incoming feed (Derivación Individual) spec -- was hardcoded text in
   // the SVG with no way to edit it. Defaults match the previous hardcoded
   // values so existing diagrams don't visually change until edited.
   const [mainFeedData, setMainFeedData] = useState({
-    conductorSpec: '4x10',
-    cableType: 'RZI-K (AS)',
+    conductorSpec: null,
+    cableType: 'RZ1-K (AS)',
     conduitDiameter: '32',
   });
+  // Until someone types a value, single-phase (2P) has 2 conductors, three-phase 4.
+  const conductorSpec = mainFeedData.conductorSpec ?? (/^[34]P$/.test(iga.poles || '') ? '4x10' : '2x10');
 
-  useEffect(() => {
-    setCircuitData(prev => {
-      const updated = { ...prev };
-      pias.forEach((pia, idx) => {
-        const existing = updated[pia.id];
-        if (!existing) {
-          const specs = resolveCircuitSpecs(pia, idx, diagramLang, rebtDefaults);
-          updated[pia.id] = {
-            ...specs,
-            // HITL flag: this row is a system-generated suggestion, not a
-            // human-confirmed value, until someone edits any field in it.
-            autoSuggested: true,
-            usageEdited: false,
-          };
-        } else if (!existing.usageEdited) {
-          updated[pia.id] = {
-            ...existing,
-            label: pia.target || existing.label,
-            usage: resolveCircuitUsage(pia, idx, diagramLang, rebtDefaults),
-          };
-        }
-      });
-      return updated;
-    });
-  }, [parsedNodes, diagramLang]);
+  // Everything else is worked out from the shorthand and the diagram language on
+  // each render, so the table and the drawing can never lag behind either one.
+  // HITL flag: a row is a system-generated suggestion until someone edits it.
+  const circuits16A = pias.filter(is16A);
+  const circuitData = Object.fromEntries(pias.map((pia, idx) => [
+    pia.id,
+    {
+      ...resolveCircuitSpecs(pia, idx, diagramLang, rebtDefaults, circuits16A.indexOf(pia)),
+      ...manualValues[pia.id],
+      autoSuggested: !manualValues[pia.id],
+    },
+  ]));
 
   const handleCellChange = (id, field, value) => {
-    setCircuitData(prev => ({
-      ...prev,
-      [id]: {
-        ...prev[id],
-        [field]: value,
-        autoSuggested: false,
-        usageEdited: field === 'usage' ? true : prev[id]?.usageEdited,
-      }
-    }));
+    setManualValues(prev => ({ ...prev, [id]: { ...prev[id], [field]: value } }));
   };
 
   const handleMainFeedChange = (field, value) => {
@@ -179,12 +149,16 @@ export default function BoardVisualizer({ parsedNodes }) {
         <p className="output-lang-note">{t('output_lang_note')}</p>
       )}
 
+      {emptyRcdCount > 0 && (
+        <p className="output-lang-note" role="status">{t('rcd_without_circuits', { count: emptyRcdCount })}</p>
+      )}
+
       {pias.length === 0 ? (
         <div className="empty-visualizer-state">
           <p>{t('empty_state')}</p>
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', background: '#1c1924', padding: '20px', borderRadius: '12px', border: '1px solid rgba(145, 55, 175, 0.2)' }}>
+        <div className="diagram-stack" style={{ display: 'flex', flexDirection: 'column', gap: '20px', background: '#1c1924', padding: '20px', borderRadius: '12px', border: '1px solid rgba(145, 55, 175, 0.2)' }}>
 
           {/* 4. INTERACTIVE SIDEBAR CONTROLS TO MANUALLY EDIT ATTRIBUTES */}
           <div className="diagram-editor-table" style={{ overflowX: 'auto', background: '#100e16', padding: '16px', borderRadius: '8px' }}>
@@ -195,7 +169,7 @@ export default function BoardVisualizer({ parsedNodes }) {
                 <input
                   id="main-feed-conductors"
                   type="text"
-                  value={mainFeedData.conductorSpec}
+                  value={conductorSpec}
                   onChange={(e) => handleMainFeedChange('conductorSpec', e.target.value)}
                   style={{ background: '#191722', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', padding: '4px 8px', borderRadius: '4px', width: '90px' }}
                 />
@@ -235,6 +209,7 @@ export default function BoardVisualizer({ parsedNodes }) {
                   <th scope="col" style={{ padding: '8px' }}>{t('col_voltage')}</th>
                   <th scope="col" style={{ padding: '8px' }}>{t('col_cable')}</th>
                   <th scope="col" style={{ padding: '8px' }}>{t('col_tube')}</th>
+                  <th scope="col" style={{ padding: '8px' }}>{t('col_length')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -290,6 +265,16 @@ export default function BoardVisualizer({ parsedNodes }) {
                           style={{ background: '#191722', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', padding: '4px 8px', borderRadius: '4px', width: '70px' }}
                         />
                       </td>
+                      <td style={{ padding: '6px' }}>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          aria-label={`${t('col_length')} ${data.label}`}
+                          value={data.length}
+                          onChange={(e) => handleCellChange(pia.id, 'length', e.target.value)}
+                          style={{ background: '#191722', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', padding: '4px 8px', borderRadius: '4px', width: '70px' }}
+                        />
+                      </td>
                     </tr>
                   );
                 })}
@@ -335,7 +320,7 @@ export default function BoardVisualizer({ parsedNodes }) {
                 <line x1={400} y1={30} x2={400} y2={90} />
               </g>
               {drawConductorSlashes(400, 50)}
-              <text x={415} y={45} fontSize="11" fontWeight="bold" fill="#000000">{dStrings.diPrefix} ({mainFeedData.conductorSpec}) mm² Cu</text>
+              <text x={415} y={45} fontSize="11" fontWeight="bold" fill="#000000">{dStrings.diPrefix} ({conductorSpec}) mm² Cu</text>
               <text x={415} y={60} fontSize="11" fill="#000000">{mainFeedData.cableType}</text>
               <text x={415} y={75} fontSize="11" fill="#000000">{dStrings.conduitPrefix}{mainFeedData.conduitDiameter}mm</text>
 
@@ -380,7 +365,6 @@ export default function BoardVisualizer({ parsedNodes }) {
                 let piaIdx = 0;
                 return rcdGroups.map((group, groupIdx) => {
                   const groupPiaCount = group.children.length;
-                  if (groupPiaCount === 0) return null;
 
                   const startX = tableXStart + piaIdx * colWidth;
                   const endX = tableXStart + (piaIdx + groupPiaCount - 1) * colWidth;
@@ -389,7 +373,10 @@ export default function BoardVisualizer({ parsedNodes }) {
                   // Move running offset
                   piaIdx += groupPiaCount;
 
-                  const rcdLabel = (group.rcd.type?.toUpperCase() === 'RCD_SI' || group.rcd.class === 'RCD_SI') ? dStrings.rcdSiLabel : dStrings.rcdLabel;
+                  const isSi = group.rcd.type?.toUpperCase() === 'RCD_SI' || group.rcd.class === 'RCD_SI';
+                  const rcdLabel = rcdGroups.length > 1
+                    ? `${dStrings.rcdShort} ${groupIdx + 1}${isSi ? ' SI' : ''}`
+                    : (isSi ? dStrings.rcdSiLabel : dStrings.rcdLabel);
                   const sens = group.rcd.sensitivity || '30mA';
                   const rating = group.rcd.rating || '40A';
                   const rcdDetail = rating.includes(sens) ? rating : `${rating} / ${sens}`;
@@ -455,7 +442,7 @@ export default function BoardVisualizer({ parsedNodes }) {
                               fontSize="9.5" 
                               fill="#000000"
                             >
-                              {`(2x${data.section})+${dStrings.earthConductor}x${data.section}mm²Cu`}
+                              {`(2x${data.section || '?'})+${dStrings.earthConductor}x${data.section || '?'}mm²Cu`}
                             </text>
                             <text 
                               x={cX + 16} 
@@ -464,7 +451,7 @@ export default function BoardVisualizer({ parsedNodes }) {
                               fontSize="9.5" 
                               fill="#000000"
                             >
-                              {`${dStrings.conduitPrefix}Ø${data.tube}mm`}
+                              {`${dStrings.conduitPrefix}Ø${data.tube || '?'}mm`}
                             </text>
 
                             {/* Arrow at feeder termination */}
@@ -555,15 +542,15 @@ export default function BoardVisualizer({ parsedNodes }) {
                             {data.usage.length > 24 ? data.usage.substring(0, 22) + '..' : data.usage}
                           </text>
                           {/* Row 2: Power */}
-                          <text x={colX} y={tableY + 1 * rowH + 20}>{data.power} W</text>
+                          <text x={colX} y={tableY + 1 * rowH + 20}>{data.power || '?'} W</text>
                           {/* Row 3: Voltage */}
                           <text x={colX} y={tableY + 2 * rowH + 20}>{data.voltage} V</text>
                           {/* Row 4: Section */}
-                          <text x={colX} y={tableY + 3 * rowH + 20}>{data.section} mm²</text>
+                          <text x={colX} y={tableY + 3 * rowH + 20}>{data.section || '?'} mm²</text>
                           {/* Row 5: Tube */}
-                          <text x={colX} y={tableY + 4 * rowH + 20}>Ø{data.tube} mm</text>
-                          {/* Row 6: Length default placeholder */}
-                          <text x={colX} y={tableY + 5 * rowH + 20}>15 m</text>
+                          <text x={colX} y={tableY + 4 * rowH + 20}>Ø{data.tube || '?'} mm</text>
+                          {/* Row 6: Length */}
+                          <text x={colX} y={tableY + 5 * rowH + 20}>{data.length || '?'} m</text>
                         </g>
                       );
                     })}
