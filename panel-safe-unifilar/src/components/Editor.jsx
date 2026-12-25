@@ -2,6 +2,7 @@ import React from 'react';
 import rebtDefaults from '../config/rebt_defaults.json';
 import { STARTER_TEMPLATES } from '../config/starterTemplates';
 import { useLanguage } from '../i18n.jsx';
+import RebtTooltip from './RebtTooltip';
 
 export default function Editor({ textCode, onTextChange, onApplyTemplate }) {
   const { lang, t } = useLanguage();
@@ -27,7 +28,7 @@ export default function Editor({ textCode, onTextChange, onApplyTemplate }) {
   // Replace entire board with a one-click REBT starter template
   const applyStarterTemplate = (template) => {
     if (onApplyTemplate) {
-      onApplyTemplate(template.code);
+      onApplyTemplate(template);
     } else {
       onTextChange(template.code);
     }
@@ -42,7 +43,14 @@ export default function Editor({ textCode, onTextChange, onApplyTemplate }) {
 
       {/* One-Click Starter Templates (Plantilla Base) */}
       <div className="macros-section starter-templates-section" data-testid="starter-templates">
-        <span className="macro-label">{t('starter_templates_label')}</span>
+        <span className="macro-label label-with-tooltip">
+          <span>{t('starter_templates_label')}</span>
+          <RebtTooltip
+            id="autoconsumo"
+            reference="RD 244/2019 · ITC-BT-40"
+            text={t('tooltip_rebt_autoconsumo')}
+          />
+        </span>
         <p className="starter-templates-hint">{t('starter_templates_hint')}</p>
         <div className="macro-buttons">
           {STARTER_TEMPLATES.map((tpl) => (

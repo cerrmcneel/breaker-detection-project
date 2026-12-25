@@ -5,6 +5,8 @@ import {
   calculateMaxPowerKw,
   calculateVoltageDrop,
   evaluatePanelCompliance,
+  getInteriorAmpacity,
+  getInteriorVdropLimit,
 } from './rebtCalculator.js';
 
 test('single-phase 32A D.I. 2x10mm2 Cu RZ1-K 17m yields 7.36 kW and <= 1.5% vdrop', () => {
@@ -104,4 +106,47 @@ test('flags FV generation >= 10 kW with ITC-BT-04 warning and passes < 10 kW', (
   assert.ok(fvWarn);
   assert.equal(fvWarn.code, 'ITC-BT-04');
   assert.equal(fvWarn.params.powerKw, 12.5);
+});
+
+test('D.I. drop limits follow ITC-BT-15: 1.5% single user, 0.5% several places, 1% all together', () => {
+  const limit = (meterLocation) => calculateDiSummary({ meterLocation }).vdropLimit;
+  assert.equal(limit('cpm'), 1.5);
+  assert.equal(limit('parcial'), 0.5);
+  assert.equal(limit('centralizado'), 1.0);
+});
+
+test('interior drop limit follows ITC-BT-19: 3% in dwellings, 3% lighting / 5% the rest elsewhere', () => {
+  assert.equal(getInteriorVdropLimit(), 3);
+  assert.equal(getInteriorVdropLimit({ installationUse: 'vivienda', isLighting: false }), 3);
+  assert.equal(getInteriorVdropLimit({ installationUse: 'otros', isLighting: true }), 3);
+  assert.equal(getInteriorVdropLimit({ installationUse: 'otros', isLighting: false }), 5);
+
+  const keys = (vdropLimit) => evaluatePanelCompliance({
+    circuitResults: [{ label: 'Frío', vdropPercent: 4, vdropLimit }],
+  }).map((w) => w.key);
+  assert.deepEqual(keys(5), []);
+  assert.deepEqual(keys(3), ['circuit_vdrop']);
+});
+
+test('flags a breaker above what its cable carries, and stays quiet when unknown', () => {
+  const check = (ratingAmps, sectionMm2, phase) => {
+    const iz = getInteriorAmpacity({ sectionMm2, phase });
+    return evaluatePanelCompliance({
+      circuitResults: [{
+        label: 'C3', vdropPercent: null, ratingAmps, sectionMm2,
+        ampacityAmps: iz?.correctedAmps ?? null, ampacityMethod: iz?.method,
+      }],
+    }).map((w) => w.key);
+  };
+  assert.deepEqual(check(25, '1.5'), ['circuit_ampacity']);
+  assert.deepEqual(check(25, '6.0'), []);
+  assert.deepEqual(check(25, '4', 'three'), []);
+  assert.deepEqual(check(32, '4', 'three'), ['circuit_ampacity']);
+  assert.deepEqual(check(40, ''), []);
+});
+
+test('reports circuits written before the first RCD, and an RCD nobody wrote', () => {
+  const before = evaluatePanelCompliance({ circuitsBeforeRcd: ['C1', 'C2'] });
+  assert.deepEqual(before.map((w) => [w.key, w.params.labels]), [['circuits_before_rcd', 'C1, C2']]);
+  assert.deepEqual(evaluatePanelCompliance({ rcdAssumed: true }).map((w) => w.key), ['rcd_assumed']);
 });

@@ -147,7 +147,9 @@ export function parseUnifilarText(rawText) {
 /**
  * An RCD protects every circuit written after it, up to the next RCD. That covers
  * both `[RCD] -> [PIA] -> C1` on one line and an RCD on its own line followed by
- * its circuits. Circuits written before the first RCD hang from the first one.
+ * its circuits. Circuits written before the first RCD are drawn under the first one,
+ * and listed in that group's `beforeRcd` so the user can be told. With no RCD at all,
+ * a 40A / 30mA one is drawn and its group is marked `assumed`.
  */
 export function groupCircuitsByRcd(nodes) {
   const groups = [];
@@ -164,7 +166,10 @@ export function groupCircuitsByRcd(nodes) {
     groups.push({
       rcd: { id: 'default-rcd', type: 'RCD', rating: '40A', poles: '2P', sensitivity: '30mA' },
       children: [],
+      assumed: true,
     });
+  } else if (beforeFirstRcd.length) {
+    groups[0].beforeRcd = beforeFirstRcd;
   }
   groups[0].children.unshift(...beforeFirstRcd);
   return groups;

@@ -6,7 +6,9 @@ import {
   deleteCircuit,
   moveCircuit,
   parseFvData,
+  remapLineKeys,
   remapManualValues,
+  remapNodeOffsets,
   splitCircuit,
   syncCircuitOverrides,
 } from './shorthandEditor.js';
@@ -251,4 +253,51 @@ test('all 6 starter templates parse cleanly with expected circuit counts, REBT c
       assert.ok(!targets.includes('Bidireccional'), `Solar template ${tpl.id} must not include Bidireccional meter as a PIA circuit`);
     }
   }
+});
+
+test('remapLineKeys keeps values with their circuit when lines are added or removed above it', () => {
+  const text = '[RCD:40A]\n[PIA:10A] -> C1\n[PIA:16A] -> C2\n[PIA:25A] -> C3';
+  const entries = { di: 'd', 'rcd-node-0-0': 'r', 'pia-node-2-0': 'c2', 'node-3-0': 'c3' };
+
+  // A comment written above C2
+  assert.deepEqual(
+    remapLineKeys(entries, text, '[RCD:40A]\n[PIA:10A] -> C1\n// nota\n[PIA:16A] -> C2\n[PIA:25A] -> C3'),
+    { di: 'd', 'rcd-node-0-0': 'r', 'pia-node-3-0': 'c2', 'node-4-0': 'c3' },
+  );
+  // The C2 line removed: its entry goes, C3 moves up
+  assert.deepEqual(
+    remapLineKeys(entries, text, '[RCD:40A]\n[PIA:10A] -> C1\n[PIA:25A] -> C3'),
+    { di: 'd', 'rcd-node-0-0': 'r', 'node-2-0': 'c3' },
+  );
+  // Editing inside a line changes nothing, and gives back the same object
+  assert.equal(remapLineKeys(entries, text, text.replace('16A', '20A')), entries);
+});
+
+test('remapNodeOffsets moves dragged labels with their circuit and drops deleted ones', () => {
+  const ids = (code) => {
+    const groups = groupCircuitsByRcd(parseUnifilarText(code));
+    return { pia: groups.flatMap((g) => g.children).map((p) => p.id), rcd: groups.map((g) => g.rcd.id) };
+  };
+  const old = ids(BASE_SHORTHAND);
+  const offsets = {
+    di: { x: 1, y: 1 },
+    [`pia-${old.pia[0]}`]: { x: 10, y: 0 },
+    [`pia-${old.pia[3]}`]: { x: 40, y: 0 },
+    [`rcd-${old.rcd[1]}`]: { x: 7, y: 7 },
+  };
+  const run = (code, action) => {
+    const now = ids(code);
+    const next = remapNodeOffsets({
+      offsets, oldPiaIds: old.pia, newPiaIds: now.pia, oldRcdIds: old.rcd, newRcdIds: now.rcd, action,
+    });
+    assert.deepEqual(next.di, { x: 1, y: 1 });
+    assert.deepEqual(next[`rcd-${now.rcd[1]}`], { x: 7, y: 7 });
+    return { xs: now.pia.map((id) => next[`pia-${id}`]?.x ?? 0), size: Object.keys(next).length };
+  };
+
+  assert.deepEqual(run(moveCircuit(BASE_SHORTHAND, 0, 2), { type: 'move', fromIndex: 0, toIndex: 2 }).xs, [0, 0, 10, 40]);
+  assert.deepEqual(run(splitCircuit(BASE_SHORTHAND, 0), { type: 'split', index: 0 }).xs, [10, 0, 0, 0, 40]);
+  const deleted = run(deleteCircuit(BASE_SHORTHAND, 0), { type: 'delete', index: 0 });
+  assert.deepEqual(deleted.xs, [0, 0, 40]);
+  assert.equal(deleted.size, 3);
 });

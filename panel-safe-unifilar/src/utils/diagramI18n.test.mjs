@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
+  isLightingCircuit,
   DEFAULT_DIAGRAM_LANG,
   DIAGRAM_STRINGS,
   getIecIcon,
@@ -78,7 +79,7 @@ test('expanded REBT catalog (FV1, M1, EM1, VE1) and FV labels resolve in es, en,
   const cases = [
     { target: 'FV1', es: 'Autoconsumo', en: 'Autoconsumption', fr: 'Autoconsommation' },
     { target: 'M1', es: 'Motor', en: 'Motor', fr: 'Moteur' },
-    { target: 'EM1', es: 'Electrodoméstico multifunción', en: 'Multi-function appliance', fr: 'Appareil multifonction' },
+    { target: 'EM1', es: 'Alumbrado de emergencia', en: 'Emergency Lighting', fr: 'Éclairage de sécurité' },
     { target: 'VE1', es: 'VE', en: 'EV', fr: 'VÉ' },
   ];
 
@@ -97,18 +98,27 @@ test('expanded REBT catalog (FV1, M1, EM1, VE1) and FV labels resolve in es, en,
   assert.equal(motorSpecs.voltage, '400');
 });
 
-test('getIecIcon maps circuit types and shape names to expected SVG shapes', () => {
-  assert.equal(getIecIcon('Iluminación', '#000').shape, 'rect');
-  assert.equal(getIecIcon('Tomas', '#000').shape, 'rect');
-  assert.equal(getIecIcon('Frío', '#000').shape, 'rect');
-  assert.equal(getIecIcon('Compresor', '#000').shape, 'circle');
-  assert.equal(getIecIcon('Motores', '#000').shape, 'circle');
-  assert.equal(getIecIcon('Calefacción', '#000').shape, 'circle');
-  assert.equal(getIecIcon('Tomacorriente', '#000').shape, 'circle');
-  assert.equal(getIecIcon('FV1', '#000').shape, 'triangle');
-  assert.equal(getIecIcon('Bidireccional', '#000').shape, 'triangle');
-  assert.equal(getIecIcon('VE1', '#000').shape, 'diamond');
-  assert.equal(getIecIcon('Ascensor', '#000').shape, 'diamond');
-  assert.equal(getIecIcon('Acondicionador', '#000').shape, 'pentagon');
-  assert.equal(getIecIcon('pentagon', '#123456').color, '#123456');
+test('getIecIcon maps circuit types and shape names to expected semantic load symbols', () => {
+  assert.equal(getIecIcon('C1 Alumbrado', '#111827').shape, 'lighting');
+  assert.equal(getIecIcon('C2 Tomas de uso general', '#111827').shape, 'socket');
+  assert.equal(getIecIcon('C3 Cocina y horno', '#111827').shape, 'socket');
+  assert.equal(getIecIcon('EM1 Alumbrado de emergencia', '#111827').shape, 'emergency');
+  assert.equal(getIecIcon('Compresor', '#111827').shape, 'motor');
+  assert.equal(getIecIcon('M1 Motor', '#111827').shape, 'motor');
+  assert.equal(getIecIcon('Aire acondicionado C9', '#111827').shape, 'motor');
+  assert.equal(getIecIcon('Ascensor', '#111827').shape, 'motor');
+  assert.equal(getIecIcon('FV1', '#111827').shape, 'pv');
+  assert.equal(getIecIcon('Bidireccional', '#111827').shape, 'pv');
+  assert.equal(getIecIcon('VE1', '#111827').shape, 'ev');
+  assert.equal(getIecIcon('C13 Recarga V.E.', '#111827').shape, 'ev');
+  assert.equal(getIecIcon('pv', '#d97706').color, '#d97706');
+});
+
+test('isLightingCircuit recognises lighting in plain words, not sockets or motors', () => {
+  ['C1 Alumbrado', 'C6', 'EM1', 'Luces jardín', 'LED escaparate', 'Luminarias', 'Lampes', 'Éclairage'].forEach((c) => {
+    assert.equal(isLightingCircuit(c), true, c);
+  });
+  ['C2 Tomas', 'Frío', 'Compresor', 'VE1', 'Aluminio'].forEach((c) => {
+    assert.equal(isLightingCircuit(c), false, c);
+  });
 });

@@ -152,14 +152,14 @@
     "tube": "25mm"
   },
   "EM1": {
-    "name": "Electrodoméstico multifunción",
-    "name_es": "Electrodoméstico multifunción",
-    "name_en": "Multi-function appliance",
-    "name_fr": "Appareil multifonction",
-    "power": "3450",
-    "mcb": "16A",
-    "cable": "2.5mm²",
-    "tube": "20mm"
+    "name": "Alumbrado de emergencia",
+    "name_es": "Alumbrado de emergencia",
+    "name_en": "Emergency Lighting",
+    "name_fr": "Éclairage de sécurité",
+    "power": "500",
+    "mcb": "10A",
+    "cable": "1.5mm²",
+    "tube": "18mm"
   },
   "VE1": {
     "name": "VE",

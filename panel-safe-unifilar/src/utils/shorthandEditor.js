@@ -159,14 +159,9 @@ export function syncCircuitOverrides(textCode, overridesByIndex = []) {
   return nextLines.join('\n');
 }
 
-/**
- * Remaps `manualValues` (keyed by parser node IDs) onto new node IDs after a move,
- * split, or delete operation so non-shorthand edits (e.g. custom `usage`) and reviewed
- * status follow their circuit instead of being erased or shifting to the wrong row.
- */
-export function remapManualValues(oldIds, newIds, manualValues = {}, action = {}) {
-  const entries = (oldIds || []).map((id) => manualValues[id]);
-  let nextEntries = [...entries];
+/** Applies a move, split or delete to a list with one entry per circuit. */
+function applyCircuitAction(entries, action = {}, copyOnSplit = true) {
+  const nextEntries = [...entries];
 
   if (action.type === 'move') {
     const { fromIndex, toIndex } = action;
@@ -184,7 +179,7 @@ export function remapManualValues(oldIds, newIds, manualValues = {}, action = {}
     const { index } = action;
     if (index >= 0 && index < nextEntries.length) {
       const orig = nextEntries[index];
-      const dup = orig ? { ...orig } : undefined;
+      const dup = copyOnSplit && orig ? { ...orig } : undefined;
       nextEntries.splice(index + 1, 0, dup);
     }
   } else if (action.type === 'delete') {
@@ -193,6 +188,17 @@ export function remapManualValues(oldIds, newIds, manualValues = {}, action = {}
       nextEntries.splice(index, 1);
     }
   }
+  return nextEntries;
+}
+
+/**
+ * Remaps `manualValues` (keyed by parser node IDs) onto new node IDs after a move,
+ * split, or delete operation so non-shorthand edits (e.g. custom `usage`) and reviewed
+ * status follow their circuit instead of being erased or shifting to the wrong row.
+ */
+export function remapManualValues(oldIds, newIds, manualValues = {}, action = {}) {
+  const entries = (oldIds || []).map((id) => manualValues[id]);
+  const nextEntries = applyCircuitAction(entries, action);
 
   const nextManual = {};
   (newIds || []).forEach((id, idx) => {
@@ -202,6 +208,70 @@ export function remapManualValues(oldIds, newIds, manualValues = {}, action = {}
     }
   });
   return nextManual;
+}
+
+/**
+ * Same for dragged label positions (`pia-<node id>`, `rcd-<node id>`). The other half of
+ * a split circuit starts at the default position, and labels of deleted circuits are
+ * dropped. RCDs keep their order in all three operations.
+ */
+export function remapNodeOffsets({
+  offsets = {}, oldPiaIds = [], newPiaIds = [], oldRcdIds = [], newRcdIds = [], action = {},
+}) {
+  const next = {};
+  Object.entries(offsets).forEach(([key, value]) => {
+    if (!/^(?:pia|rcd)-/.test(key)) next[key] = value;
+  });
+  const pias = applyCircuitAction(oldPiaIds.map((id) => offsets[`pia-${id}`]), action, false);
+  newPiaIds.forEach((id, idx) => {
+    if (pias[idx]) next[`pia-${id}`] = pias[idx];
+  });
+  newRcdIds.forEach((id, idx) => {
+    const moved = offsets[`rcd-${oldRcdIds[idx]}`];
+    if (moved) next[`rcd-${id}`] = moved;
+  });
+  return next;
+}
+
+/**
+ * Node IDs contain the line number (`node-<line>-<segment>`), so adding or removing a
+ * line in the editor would hand typed values and label positions to another circuit.
+ * This shifts the keys of the lines below the edit, and drops those of removed lines.
+ * Returns the same object when nothing has to change.
+ */
+export function remapLineKeys(entries, oldText, newText) {
+  const keys = Object.keys(entries || {});
+  const before = String(oldText || '').split('\n');
+  const after = String(newText || '').split('\n');
+  const shift = after.length - before.length;
+  if (keys.length === 0 || shift === 0) return entries;
+
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) {
+    start += 1;
+  }
+  let endBefore = before.length;
+  let endAfter = after.length;
+  while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) {
+    endBefore -= 1;
+    endAfter -= 1;
+  }
+
+  const next = {};
+  keys.forEach((key) => {
+    const match = key.match(/^((?:pia-|rcd-)?node-)(\d+)(-\d+)$/);
+    if (!match) {
+      next[key] = entries[key];
+      return;
+    }
+    const line = Number(match[2]);
+    if (line >= endBefore) {
+      next[`${match[1]}${line + shift}${match[3]}`] = entries[key];
+    } else if (line < start || line < endAfter) {
+      next[key] = entries[key];
+    }
+  });
+  return next;
 }
 
 /**

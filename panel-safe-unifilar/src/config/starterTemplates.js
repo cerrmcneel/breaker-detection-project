@@ -82,6 +82,7 @@ export const STARTER_TEMPLATES = [
   {
     id: 'local_comercial',
     labelKey: 'tpl_local_comercial',
+    installationUse: 'otros',
     circuitCount: 7,
     code: [
       '// Plantilla Base: Local Comercial (REBT ITC-BT-28)',
@@ -100,6 +101,7 @@ export const STARTER_TEMPLATES = [
   {
     id: 'trifasica_industrial',
     labelKey: 'tpl_trifasica_industrial',
+    installationUse: 'otros',
     circuitCount: 8,
     maxPvKw: 8,
     code: [

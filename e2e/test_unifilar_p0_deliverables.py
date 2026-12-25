@@ -44,7 +44,10 @@ def test_svg_cajetin_and_legend_reflect_live_edits(page, unifilar_url):  # noqa:
     expect(cajetin).to_contain_text("ES0021000012345678AB")
     expect(cajetin).to_contain_text("Instalaciones Levante S.L.")
     expect(cajetin).to_contain_text("7.36 kW")
-    expect(page.locator("[data-testid='svg-legend']")).to_contain_text("LEYENDA")
+    legend = page.locator("[data-testid='svg-legend']")
+    expect(legend).to_contain_text("LEYENDA")
+    for item in ["Fusible (CGP)", "Contador (kWh)", "Carga Iluminación", "Carga Fuerza / Tomas"]:
+        expect(legend).to_contain_text(item)
 
 
 def test_live_rebt_calculations_and_warnings(page, unifilar_url):  # noqa: F811
